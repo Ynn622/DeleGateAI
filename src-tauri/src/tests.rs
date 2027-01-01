@@ -3303,3 +3303,31 @@ fn quiet_times_are_understood() {
         assert_eq!(quiet_minutes(text), minutes, "{text}")
     }
 }
+
+#[test]
+fn marks_for_the_codex_app_are_left_out() {
+    let show = |text: &str| {
+        let by = ("", "Codex", "");
+        let stored = crate::rich::report(("✅", ""), "t", "f", by, text);
+        stored.split_once("：\n").unwrap().1.to_string()
+    };
+    let mark = ":codex-annotation{index=\"1\" id=\"7e4c\"}";
+    assert_eq!(
+        show(&format!("完成。\n\n{mark}\n\n### 總覽")),
+        "完成。\n\n### 總覽"
+    );
+    assert_eq!(show(&format!("見這裡{mark}。")), "見這裡。");
+    assert_eq!(show("好了\n::browser-complete{title=\"a } b\"}"), "好了\n");
+    assert!(show("\u{e200}visualize\u{e202}{\"path\":\"/a\"}\u{e201}").contains("電腦上查看"));
+    // Code and ordinary text are not ours to change.
+    for text in [
+        format!("`{mark}`"),
+        format!("```\n{mark}\n```"),
+        "a :b {c}".into(),
+        "時間：{x}".into(),
+    ] {
+        assert_eq!(show(&text), text)
+    }
+    let rich = crate::rich::markdown("t\n### 總覽\n\n![總覽](/a/b.png)\n![](/a/c.png)");
+    assert!(rich.contains("🖼 總覽") && !rich.contains("/a/"), "{rich}");
+}

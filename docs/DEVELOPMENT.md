@@ -42,7 +42,7 @@ bash scripts/terminal.sh   # 只能在 Linux 執行
 ## 發行新版
 
 1. 更新版本號（`src-tauri` 的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、`Info.plist`）和 [版本紀錄](CHANGELOG.md)。
-2. 推送標籤，例如 `git push origin v0.13.0`。GitHub Actions 會測試、建置並上傳檔案。
+2. 推送標籤，例如 `git push origin v0.13.1`。GitHub Actions 會測試、建置並上傳檔案。
 3. 把 `SHA256.txt` 的值填進 `Formula/delegateai.rb`，推送後會在乾淨的 Mac 上自動試裝。
 
 ## 仍待驗收

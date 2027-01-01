@@ -2,6 +2,9 @@
 //! A stored message starts with our own plain heading, the rest is the answer. The
 //! heading is one bold line, or lines from `report` that mark their bold parts.
 
+use regex::{Captures, Regex};
+use std::sync::LazyLock;
+
 /// Telegram allows 32768 characters and 500 blocks per message. Stay well below.
 const UNITS: usize = 12_000;
 const LINES: usize = 250;
@@ -164,7 +167,16 @@ fn inline(line: &str) -> String {
             }
             '<' if rest.starts_with("<https://") || rest.starts_with("<http://") => out.push(c),
             '<' => out += "&lt;",
-            '!' if rest.starts_with("![") => {}
+            '!' if rest.starts_with("![") => {
+                // A local picture is sent by itself, if at all. Only its name stays here.
+                let local = link(&rest[1..]).filter(|l| !l.1.starts_with("http"));
+                if let Some((label, _, len)) = local {
+                    if !label.trim().is_empty() {
+                        out += &format!("🖼 {}", inline(label))
+                    }
+                    used += len
+                }
+            }
             '[' => match link(rest) {
                 Some((label, target, len)) => {
                     let web = ["https://", "http://", "mailto:"]
@@ -286,7 +298,41 @@ pub fn report(
         let gap = if by.2.is_empty() { "" } else { " · " };
         out += &format!("{} {on}{}{off}{gap}{}：\n", by.0, by.1, tidy(by.2))
     }
-    out + &plain(text)
+    out + &clean(&plain(text))
+}
+/// Leave out marks that only mean something to the Codex app, such as
+/// `:codex-annotation{…}` or `::browser-complete{…}`. Code stays as it is.
+fn clean(text: &str) -> String {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?::{1,3}[a-z][\w-]*(?:\[[^\]]*\])?\{.*\}\s*)+$").unwrap()
+    });
+    // A code span is matched first, and kept.
+    static INSIDE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(`+[^`\n]*`+)|:{1,3}codex-[\w-]+\{[^}\n]*\}|\x{e200}([^\x{e201}\n]*)\x{e201}")
+            .unwrap()
+    });
+    let mut out = String::new();
+    let mut state = Fence::default();
+    for line in text.split_inclusive('\n') {
+        if state.feed(line) {
+            out += line
+        } else if !LINE.is_match(line) {
+            out += &INSIDE.replace_all(line, |c: &Captures| {
+                let shown = c
+                    .get(2)
+                    .is_some_and(|m| m.as_str().starts_with("visualize"));
+                match c.get(1) {
+                    Some(code) => code.as_str().to_string(),
+                    None if shown => "🖼 互動內容請在電腦上查看".into(),
+                    None => String::new(),
+                }
+            })
+        } else if out.ends_with("\n\n") {
+            // The empty line that follows takes its place.
+            out.pop();
+        }
+    }
+    out
 }
 fn marked(line: &str) -> String {
     line.split(BOLD)
@@ -382,7 +428,7 @@ mod tests {
         assert_eq!(body("Vec<T> 要 $5 到 $10"), "Vec&lt;T> 要 \\$5 到 \\$10");
         assert_eq!(body("[main.rs:3](src/main.rs:3)"), "main.rs:3");
         assert_eq!(body("![圖](https://x.y/a.png)"), "[圖](https://x.y/a.png)");
-        assert_eq!(body("![圖](/tmp/a.png)"), "圖");
+        assert_eq!(body("![圖](/tmp/a.png)"), "🖼 圖");
         assert_eq!(body("a || b == c"), "a \\|\\| b \\=\\= c");
         assert_eq!(
             body("字\n## 一、**重點** ##\n- a"),
