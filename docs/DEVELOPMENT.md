@@ -33,7 +33,7 @@ bash scripts/deb.sh   # 只能在 Linux 執行
 - 測試使用暫存資料庫、模擬 Bot 和模擬 CLI，不會連到 Telegram，也不會呼叫 AI。
 - --ui 需要圖形桌面。以獨立的 Tauri 範例載入正式設定頁，使用假帳號驗證空選取會被阻擋，再單選 Codex 完成六步和本機授權確認，檢查是否超出視窗。macOS 可指定 HUB_PREVIEW_DIR 為已建立的絕對測試目錄以取得 TIFF 畫面。請勿以真實 Token 測試示例。
 - build.sh 在 macOS 產生臨時簽章的 App，列印路徑。若要讓鑰匙圈授權在改版後繼續有效，把自己憑證的代號（`security find-identity -v -p codesigning` 列出的 40 碼）寫進 .local/sign-identity。這樣簽出的 App 會帶有憑證上的 Email，不要直接分享。install.sh 會先執行檢查及測試，預設安裝到 /Applications，已有同名 App 便停止。使用 HUB_INSTALL_DIR 可指定隔離安裝位置。
-- deb.sh 產生 `dist/delegateai_<版本>_<架構>.deb`。所需套件見 `.github/workflows/linux.yml`。沒有螢幕的環境用 `xvfb-run -a bash scripts/test.sh --ui` 測設定視窗。
+- deb.sh 產生 `dist/delegateai_<版本>_<架構>.deb`。所需套件見 `.github/workflows/linux.yml`。沒有螢幕的環境用 `xvfb-run -a dbus-run-session -- bash scripts/test.sh --ui` 測設定視窗。
 - package.sh 從明確檔案清單產生 dist 原始碼壓縮檔，包含 Cargo.lock、圖示、測試和教學，不包含 .local、編譯工具鏈、舊版 App 或個人執行資料。
 
 ## 發行新版
