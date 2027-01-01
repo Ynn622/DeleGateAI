@@ -26,20 +26,20 @@ DeleGateAI 是一個 Mac 選單列 App，把電腦上的 AI 助理接到你自�
 
 需要一台 Mac、Telegram 帳號，以及已登入的 [Claude Code](https://code.claude.com/docs/en/setup) 或 [Codex CLI](https://developers.openai.com/codex/cli/)，兩個都用也可以。
 
-**1. 準備開發工具**　目前要從原始碼安裝，先裝好 [Rust](https://www.rust-lang.org/tools/install) 和 Xcode Command Line Tools：
+**1. 用 [Homebrew](https://brew.sh) 安裝**　打開終端機執行：
 
 ```bash
-xcode-select --install
-```
-
-**2. 安裝並打開 App**　在專案資料夾執行：
-
-```bash
-bash scripts/install.sh
+brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
 ```
 
 ```bash
-open /Applications/DeleGateAI.app
+brew trust ynn622/delegateai && brew install delegateai
+```
+
+**2. 打開 App**　選單列會出現門形圖示：
+
+```bash
+delegateai
 ```
 
 **3. 照畫面連接 Telegram**　App 會一步步帶你建立 Bot、選擇助理並完成配對，不需要自己改設定檔。
@@ -48,7 +48,9 @@ open /Applications/DeleGateAI.app
 
 **4. 試一句話**　打開 Telegram 裡的 Claude Code 或 Codex 話題，傳送 `/new`，再打「只回覆 OK」。
 
-每一步的畫面、升級方式和疑難排解見 [安裝與連線說明](docs/INSTALL.md)。
+更新時執行 `brew upgrade delegateai`，再從選單結束 App 並重新打開。
+
+每一步的畫面、從原始碼安裝和疑難排解見 [安裝與連線說明](docs/INSTALL.md)。
 
 ## 功能
 

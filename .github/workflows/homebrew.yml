@@ -1,0 +1,26 @@
+name: Homebrew 安裝
+on:
+  push:
+    branches: [main]
+    paths: [Formula/**, .github/workflows/homebrew.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The same commands as in the README.
+      - run: brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
+      - run: brew trust ynn622/delegateai
+      - run: brew install delegateai
+      - run: brew test delegateai
+      - name: 打開後會持續執行
+        run: |
+          delegateai
+          sleep 10
+          pgrep -fl DeleGateAI.app/Contents/MacOS/DeleGateAI

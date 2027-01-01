@@ -12,6 +12,22 @@
 - 選單列啟動時依序搜尋 /opt/homebrew/bin、/usr/local/bin、~/.local/bin、/usr/bin、/bin、/usr/sbin 和 /sbin。只在互動式 shell 裡設定的別名、nvm 或環境變數不一定可用。請將可執行檔安裝在上述可搜尋路徑。
 - 建議先執行 `mkdir -p "$HOME/Projects/HubDemo"`，用空資料夾做測試。
 
+## 用 Homebrew 安裝
+
+~~~bash
+brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
+brew trust ynn622/delegateai
+brew install delegateai
+delegateai
+~~~
+
+- 下載的是 GitHub Actions 依標籤建置的 App，同時支援 Apple Silicon 與 Intel，不需要 Rust 或 Xcode。
+- `brew trust` 表示你信任這個來源。Homebrew 對非官方來源都要求這一步。
+- App 沒有 Apple 公證。更新後第一次打開，macOS 可能再問一次能否取用鑰匙圈。
+- 更新：`brew upgrade delegateai`，再從選單結束 App 並重新打開。
+- 移除：先在選單取消「登入時自動啟動」並結束 App，再執行 `brew uninstall delegateai`。
+- 已經從原始碼安裝過的人，請先結束並移走「應用程式」裡的 DeleGateAI，兩份不能同時執行。
+
 ## 升級
 
 等任務結束後退出舊版，用新版取代「應用程式」裡的 App 再開啟，不用重新配對。請勿同時執行兩個版本。
