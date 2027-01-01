@@ -1,7 +1,8 @@
 [package]
 name = "telegram-ai-hub"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2021"
+license = "MIT"
 publish = false
 
 [build-dependencies]

@@ -23,3 +23,18 @@ jobs:
           shasum -a 256 "DeleGateAI-${TAG#v}-macos.tar.gz" | tee SHA256.txt
           gh release create "$TAG" "DeleGateAI-${TAG#v}-macos.tar.gz" SHA256.txt --title "DeleGateAI ${TAG#v}" \
             --notes "安裝方式見 [README](https://github.com/${{ github.repository }}#安裝)，更新內容見 [版本紀錄](https://github.com/${{ github.repository }}/blob/main/docs/CHANGELOG.md)。"
+  linux:
+    uses: ./.github/workflows/linux.yml
+    permissions:
+      contents: read
+  upload-linux:
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release upload "$TAG" ./*.deb --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}

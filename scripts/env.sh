@@ -15,6 +15,6 @@ if [[ "$(uname -s)" == Darwin ]]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
 if ! command -v cargo >/dev/null; then
-  echo "找不到 Cargo。請先依 docs/INSTALL.md 安裝 Rust。" >&2
+  echo "找不到 Cargo。請先依 docs/DEVELOPMENT.md 安裝 Rust。" >&2
   exit 1
 fi

@@ -24,7 +24,7 @@ DeleGateAI 是一個 Mac 選單列 App，把電腦上的 AI 助理接到你自�
 
 ## 安裝
 
-需要一台 Mac、Telegram 帳號，以及已登入的 [Claude Code](https://code.claude.com/docs/en/setup) 或 [Codex CLI](https://developers.openai.com/codex/cli/)，兩個都用也可以。
+需要一台 Mac（或有桌面的 Ubuntu 22.04 以上）、Telegram 帳號，以及已登入的 [Claude Code](https://code.claude.com/docs/en/setup) 或 [Codex CLI](https://developers.openai.com/codex/cli/)，兩個都用也可以。
 
 **1. 用 [Homebrew](https://brew.sh) 安裝**　打開終端機執行：
 
@@ -35,6 +35,8 @@ brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
 ```bash
 brew trust ynn622/delegateai && brew install delegateai
 ```
+
+Ubuntu 改為到 [發行頁](https://github.com/Ynn622/DeleGateAI/releases/latest) 下載 `.deb`，按兩下安裝，再從應用程式清單打開。
 
 **2. 打開 App**　選單列會出現門形圖示：
 
@@ -103,10 +105,10 @@ delegateai
 ## 隱私與限制
 
 - **只有你能用**：使用自己的 Bot，配對時要在電腦上確認帳號，其他人和群組傳的訊息都不會執行。
-- **Token 放在 macOS 鑰匙圈**，App 不對外開放連接埠。
+- **Token 放在系統鑰匙圈**，App 不對外開放連接埠。
 - **訊息會經過 Telegram**：提問、回答、專案名稱和授權內容都會，請不要傳送密碼或機密文件。程式會遮蔽常見的金鑰格式，但無法涵蓋全部。
 - **電腦要醒著**：睡眠或關機時無法執行。螢幕關閉或鎖定沒有關係。
-- **還不支援**：圖片以外的檔案，以及 Windows 和 Linux。規劃中的項目見 [待辦](docs/TODO.md)。
+- **還不支援**：圖片以外的檔案，Windows，以及沒有桌面的 Linux 主機。規劃中的項目見 [待辦](docs/TODO.md)。
 
 ## 文件
 
@@ -115,5 +117,9 @@ delegateai
 | [安裝與連線說明](docs/INSTALL.md) | 完整步驟、通知設定與疑難排解 |
 | [版本紀錄](docs/CHANGELOG.md) | 每一版更新了什麼 |
 | [架構與技術](docs/ARCHITECTURE.md) | 架構圖、技術棧與程式分工 |
-| [開發與驗收](docs/TESTING.md) | 測試、建置與打包 |
+| [開發說明](docs/DEVELOPMENT.md) | 從原始碼安裝、測試與發行 |
 | [待辦](docs/TODO.md) | 還沒完成的項目 |
+
+## 授權
+
+[MIT](LICENSE)

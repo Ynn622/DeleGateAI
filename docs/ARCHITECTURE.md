@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.10.1。DeleGateAI 是單一的 Mac 桌面程式：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.11.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
@@ -167,7 +167,7 @@ flowchart TD
 | macOS Apple Silicon | 已完成本機建置、臨時簽章及 WebView 教學測試。使用 Keychain、系統 WebKit 和 LaunchAgent |
 | macOS Intel | 需在對應工具鏈和硬體重新驗證 |
 | Windows | 已配置 Windows 憑證後端及 ICO。需驗證 WebView2、CLI 路徑、登入自啟及中止子程序樹，未交付安裝包 |
-| Linux | 已配置 Secret Service 後端。需驗證桌面鑰匙圈、托盤、WebKitGTK 和自啟，未交付安裝包 |
+| Linux | 提供 `.deb`。已在 Ubuntu 22.04、24.04 容器（arm64、Xfce 面板）驗證安裝、設定視窗、托盤選單、鑰匙圈存取和自啟設定。尚未在實機連線 Telegram，也未測 GNOME。沒有閒置偵測，Codex 的授權會先問手機。不會把訊息直接送進開著的 Claude 對話 |
 
 系統 WebView、托盤與系統憑證庫仍屬平台元件。無法只由二進位大小推算常駐記憶體，尚未做同條件的新版與舊版記憶體測試。
 

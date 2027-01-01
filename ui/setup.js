@@ -133,7 +133,7 @@ async function click(next){
       if(!/^[0-9]+:[A-Za-z0-9_-]{20,}$/.test(token))return note('格式不符，請只貼上完整 Token。',true)
       $('token').disabled=$('next').disabled=true
       $('next').textContent='驗證中…'
-      note('正在驗證連線…若 macOS 詢問鑰匙圈權限，請按允許。')
+      note('正在驗證連線…若系統詢問鑰匙圈權限，請按允許。')
       try{await invoke('connect',{token,agents:choices()})}
       catch(e){render(3);throw e}
     }else if(page===4){

@@ -23,7 +23,7 @@ h1{font-size:24px;line-height:1.3;margin:0 0 13px;letter-spacing:-.5px}
 #body div{display:flex;align-items:baseline;gap:10px;margin:8px 0}
 b{border-radius:50%;color:var(--blue);font-size:13px;background:var(--light);flex:none;width:23px;line-height:23px;text-align:center}
 button,input,code{font:inherit;border:1px solid var(--line);background:var(--bg);color:inherit;border-radius:10px;padding:9px 17px}
-button{font-size:14px;cursor:pointer;font-weight:550}
+button{font-size:14px;cursor:pointer;font-weight:600}
 button:hover{filter:brightness(.94)}
 button:disabled{cursor:default;opacity:.55}
 .link{margin-top:14px;background:var(--light);color:var(--blue);border:0}
@@ -31,7 +31,7 @@ button:disabled{cursor:default;opacity:.55}
 footer{margin-top:auto;border-top:1px solid var(--line);padding-top:17px}
 #note{font-size:13px;color:var(--muted);margin:15px 0;overflow-wrap:anywhere}
 #note.error{color:light-dark(#b82f31,#ffaaa5)}
-label{font-weight:550;display:block;margin:15px 0 6px}
+label{font-weight:600;display:block;margin:15px 0 6px}
 input{width:100%;background:var(--light)}
 code:not([hidden]){display:block;margin-top:12px;font:14px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;background:var(--light);user-select:all}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}

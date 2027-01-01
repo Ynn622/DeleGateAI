@@ -1,4 +1,23 @@
-# 0.10.1 開發與驗收
+# 開發說明
+
+給想從原始碼安裝或修改程式的人。一般使用請看 [安裝與連線](INSTALL.md)。
+
+## 從原始碼安裝
+
+1. 安裝 Xcode Command Line Tools：`xcode-select --install`
+2. 安裝 [Rust](https://www.rust-lang.org/tools/install) stable。第一次建置需要網路和數 GB 空間，不需要 Node.js。
+3. 下載並安裝：
+
+~~~bash
+git clone https://github.com/Ynn622/DeleGateAI
+cd DeleGateAI
+bash scripts/install.sh
+open /Applications/DeleGateAI.app
+~~~
+
+`install.sh` 會先檢查工具、跑測試，再安裝到「應用程式」，不需要 sudo。已有同名 App 時會停止，請先結束舊版並移走。用 Homebrew 裝過的人請先移除，兩份不能同時執行。
+
+## 測試與建置
 
 在專案根目錄執行。首次須能從 crates.io 下載 Cargo.lock 所列套件，後續可在套件備妥後設 CARGO_NET_OFFLINE=true。腳本會使用專案 .local 的 Cargo 快取、建置產物與測試暫存。若本機已有專案專用 Rust 工具鏈則優先使用。
 
@@ -8,20 +27,28 @@ bash scripts/test.sh
 bash scripts/test.sh --ui
 bash scripts/build.sh
 bash scripts/package.sh
+bash scripts/deb.sh   # 只能在 Linux 執行
 ~~~
 
-- 測試使用暫存 SQLite、模擬 Bot 及本機模擬 CLI。涵蓋拒絕群組和陌生帳號、一次性配對、私聊話題、舊資料相容、最新訊息及明確回覆、任務排隊與取消、結果重送、授權與長文分段。0.4.1 新增選單原地翻頁、改檔授權、分支對話歷史、單則結果被拒收時不阻塞其他結果，以及話題外訊息提示。0.5.0 新增電腦端完成通知、不搶走目前對話、略過內部子代理，以及 hook 設定的加入與還原。0.7.0 新增排版訊息轉換、程式碼區塊分段，以及排版被拒時退回純文字。0.8.0 新增手機授權電腦端請求、手機回答提問、Claude 忙碌時排隊，以及 hook 失效提醒。
+- 測試使用暫存資料庫、模擬 Bot 和模擬 CLI，不會連到 Telegram，也不會呼叫 AI。
 - --ui 需要圖形桌面。以獨立的 Tauri 範例載入正式設定頁，使用假帳號驗證空選取會被阻擋，再單選 Codex 完成六步和本機授權確認，檢查是否超出視窗。macOS 可指定 HUB_PREVIEW_DIR 為已建立的絕對測試目錄以取得 TIFF 畫面。請勿以真實 Token 測試示例。
 - build.sh 在 macOS 產生臨時簽章的 App，列印路徑。若要讓鑰匙圈授權在改版後繼續有效，把自己憑證的代號（`security find-identity -v -p codesigning` 列出的 40 碼）寫進 .local/sign-identity。這樣簽出的 App 會帶有憑證上的 Email，不要直接分享。install.sh 會先執行檢查及測試，預設安裝到 /Applications，已有同名 App 便停止。使用 HUB_INSTALL_DIR 可指定隔離安裝位置。
+- deb.sh 產生 `dist/delegateai_<版本>_<架構>.deb`。所需套件見 `.github/workflows/linux.yml`。沒有螢幕的環境用 `xvfb-run -a bash scripts/test.sh --ui` 測設定視窗。
 - package.sh 從明確檔案清單產生 dist 原始碼壓縮檔，包含 Cargo.lock、圖示、測試和教學，不包含 .local、編譯工具鏈、舊版 App 或個人執行資料。
 
-## 公開發行前仍須驗收
+## 發行新版
+
+1. 更新版本號（`src-tauri` 的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、`Info.plist`）和 [版本紀錄](CHANGELOG.md)。
+2. 推送標籤，例如 `git push origin v0.11.0`。GitHub Actions 會測試、建置並上傳檔案。
+3. 把 `SHA256.txt` 的值填進 `Formula/delegateai.rb`，推送後會在乾淨的 Mac 上自動試裝。
+
+## 仍待驗收
 
 - [ ] 使用專用 Bot 確認 /start 提示、配對通知、單選與重新啟用話題、按鈕、授權逾時及長文投遞。
 - [ ] Codex 與 Claude Code 各從電腦建立對話，在手機接續，再回到電腦核對。確認所用帳號與計費方式。
 - [ ] 開啟完成通知，在 Codex 用 /hooks 信任新項目後，確認桌面與終端機的回合都能通知且不重複。
 - [ ] 測試升級後的真實鑰匙圈讀取、登入自啟、網路中斷與睡眠喚醒。
-- [ ] 依平台驗證停止任務、子程序回收與打包。確定開源授權、依賴授權及正式簽章後再公開發行。
+- [ ] 依平台驗證停止任務、子程序回收與打包。確定依賴授權及正式簽章。
 
 參考 [Codex App Server](https://developers.openai.com/codex/app-server/)、[Claude Code CLI](https://code.claude.com/docs/en/cli-reference)、[Telegram Bot API](https://core.telegram.org/bots/api)。
 

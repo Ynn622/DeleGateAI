@@ -28,6 +28,7 @@ fn enable_notify() {
     STAGE.store(7, Ordering::SeqCst)
 }
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 async fn observed(window: tauri::WebviewWindow, step: String, overflow: i32) {
     #[cfg(target_os = "macos")]
     if let Some(folder) = std::env::var_os("HUB_PREVIEW_DIR") {
@@ -81,8 +82,9 @@ fn main() {
     tauri::Builder::default().invoke_handler(tauri::generate_handler![snapshot,connect,approve,enable_notify,observed])
  .setup(|app|{
  #[cfg(target_os="macos")]app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+ // WebKitGTK gives a hidden window no size, so nothing would fit in it.
  tauri::WebviewWindowBuilder::new(app,"setup",tauri::WebviewUrl::App("index.html".into()))
- .inner_size(720.,526.).visible(false).background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled).initialization_script(r#"
+ .inner_size(720.,526.).visible(cfg!(target_os="linux")).background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled).initialization_script(r#"
  window.addEventListener('DOMContentLoaded',()=>{
  let last='';
  let seen='',retried=false;

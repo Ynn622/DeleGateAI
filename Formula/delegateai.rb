@@ -3,6 +3,7 @@ class Delegateai < Formula
   homepage "https://github.com/Ynn622/DeleGateAI"
   url "https://github.com/Ynn622/DeleGateAI/releases/download/v0.10.1/DeleGateAI-0.10.1-macos.tar.gz"
   sha256 "60b99dc5d3767555ed0629f23034cc4743ea0aff0b78661dc1d9ab268428da79"
+  license "MIT"
 
   depends_on macos: :ventura
 

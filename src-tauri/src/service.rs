@@ -380,7 +380,7 @@ impl Worker {
         ui.clear();
         ui.update(
             "checking",
-            "正在驗證連線…若 macOS 詢問鑰匙圈權限，請按允許。",
+            "正在驗證連線…若系統詢問鑰匙圈權限，請按允許。",
             3,
             |v| {
                 v.bot.clear();
