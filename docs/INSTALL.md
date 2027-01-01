@@ -1,6 +1,6 @@
 # DeleGateAI 安裝與連線
 
-適用於 0.10.0 Rust + Tauri 2 開發預覽。每位使用者使用自己的 Mac、新 Bot 和 AI 帳號。先保留目前使用的其他 Telegram 服務，避免兩套服務搶收同一個 Bot 的更新。
+適用於 0.10.1 Rust + Tauri 2 開發預覽。每位使用者使用自己的 Mac、新 Bot 和 AI 帳號。先保留目前使用的其他 Telegram 服務，避免兩套服務搶收同一個 Bot 的更新。
 
 ## 1. 準備 Mac
 

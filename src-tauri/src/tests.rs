@@ -1318,6 +1318,66 @@ async fn computer_requests_return_to_the_computer() {
 }
 #[cfg(unix)]
 #[tokio::test]
+async fn answers_on_the_computer_close_the_phone() {
+    let question = json!({"questions":[{"question":"哪個？","multiSelect":false,
+        "options":[{"label":"A","description":"一"},{"label":"B","description":"二"}]}]});
+    // Tool, input, whether it ended as an error, and what the phone shows.
+    for (tool, input, error, shown) in [
+        ("AskUserQuestion", question.clone(), false, "已在電腦上回答"),
+        ("AskUserQuestion", question, true, "電腦上已處理"),
+        ("Bash", json!({"command":"a"}), false, "電腦上已處理"),
+    ] {
+        let dir = tempdir().unwrap();
+        let (mut h, log) = scripted(dir.path(), |_, _| Ok(()));
+        h.asks = dir.path().join("ask");
+        std::fs::create_dir(&h.asks).unwrap();
+        let transcript = dir.path().join("t.jsonl");
+        let call = |id: &str| {
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":id,"name":tool,"input":input}]}})
+            .to_string()
+        };
+        let end = |id: &str| {
+            json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":id,"content":"x","is_error":error}]}})
+            .to_string()
+        };
+        let add = |lines: &[String]| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&transcript)
+                .unwrap();
+            for line in lines {
+                writeln!(f, "{line}").unwrap()
+            }
+        };
+        // The same request was made and answered before. That does not count.
+        add(&[call("old"), end("old")]);
+        let id = uuid::Uuid::new_v4().to_string();
+        let payload = json!({"session_id":id,"cwd":dir.path(),"tool_name":tool,
+            "tool_input":input,"transcript_path":transcript});
+        let child = ask_hook("claude", &h.asks.clone(), &payload);
+        wait_for(&mut h, &log, 1).await;
+        add(&[call("new"), end("other")]);
+        h.quick().await.unwrap();
+        assert_eq!(log.lock().unwrap().len(), 1);
+        add(&[end("new")]);
+        h.quick().await.unwrap();
+        // The hook is let go without a decision, and the buttons are gone.
+        assert_eq!(output(child), Value::Null);
+        let log = log.lock().unwrap();
+        assert_eq!(log[1].0, "editMessageText");
+        assert!(
+            log[1].1["text"].as_str().unwrap().contains(shown),
+            "{shown}"
+        );
+        assert_eq!(log[1].1["reply_markup"]["inline_keyboard"], json!([]));
+    }
+}
+#[cfg(unix)]
+#[tokio::test]
 async fn requests_codex_reviews_itself_stay_off_the_phone() {
     let dir = tempdir().unwrap();
     let (mut h, log) = scripted(dir.path(), |_, _| Ok(()));

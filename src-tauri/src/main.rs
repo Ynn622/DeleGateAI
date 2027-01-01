@@ -185,6 +185,26 @@ fn request_page(app: &AppHandle, n: u8) {
     desktop.ui.page(if phase == "confirm" { 4 } else { n });
     show(app)
 }
+/// Homebrew removes the folder of the old version on an upgrade, and the login item
+/// would point nowhere. Its `opt` link always leads to the installed version.
+fn steady_path(text: &str) -> Option<String> {
+    let (before, rest) = text.split_once("/Cellar/")?;
+    let mut parts = rest.splitn(3, '/');
+    let (name, _version, inside) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(format!("{before}/opt/{name}/{inside}"))
+}
+fn steady_login() {
+    let Some(file) = dirs::home_dir().map(|h| h.join("Library/LaunchAgents/DeleGateAI.plist"))
+    else {
+        return;
+    };
+    if let Some(text) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| steady_path(&t))
+    {
+        let _ = std::fs::write(file, text);
+    }
+}
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -332,7 +352,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "login" => {
                     let manager = app.autolaunch();
                     let result = if login.is_checked().unwrap_or(false) {
-                        manager.enable()
+                        manager.enable().map(|()| steady_login())
                     } else {
                         manager.disable()
                     };
@@ -467,4 +487,13 @@ fn main() {
         tauri::RunEvent::Exit => app.state::<Desktop>().stop(),
         _ => {}
     })
+}
+
+#[cfg(test)]
+#[test]
+fn login_survives_a_homebrew_upgrade() {
+    let old = "<array><string>/opt/homebrew/Cellar/delegateai/0.10.1/DeleGateAI.app/Contents/MacOS/DeleGateAI</string></array>";
+    let new = "<array><string>/opt/homebrew/opt/delegateai/DeleGateAI.app/Contents/MacOS/DeleGateAI</string></array>";
+    assert_eq!(steady_path(old).as_deref(), Some(new));
+    assert_eq!(steady_path("/Applications/DeleGateAI.app/Contents"), None);
 }

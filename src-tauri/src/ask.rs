@@ -277,6 +277,85 @@ pub struct Pending {
     pub reply: Reply,
     /// Codex decides this by itself and would not ask anyone on the computer either.
     pub reviewed: bool,
+    pub record: Option<Record>,
+}
+/// Questions are told apart by their text alone, as details may be filled in later.
+fn same(a: &Value, b: &Value) -> bool {
+    let asked = |v: &Value| -> Option<Vec<String>> {
+        let list = v["questions"].as_array()?;
+        list.iter()
+            .map(|q| q["question"].as_str().map(String::from))
+            .collect()
+    };
+    a == b || asked(a).is_some_and(|q| Some(q) == asked(b))
+}
+/// Where Claude Code writes down how a request ended. It asks on the computer at the
+/// same time, and does not stop the hook when it is answered there.
+pub struct Record {
+    path: PathBuf,
+    tool: String,
+    input: Value,
+    /// Length of the transcript when the request came in, and when last looked at.
+    start: u64,
+    seen: u64,
+}
+impl Record {
+    fn new(ai: &str, v: &Value) -> Option<Self> {
+        let path = PathBuf::from(v["transcript_path"].as_str().filter(|_| ai == "claude")?);
+        let start = fs::metadata(&path).ok()?.len();
+        Some(Self {
+            path,
+            tool: v["tool_name"].as_str()?.into(),
+            input: v["tool_input"].clone(),
+            start,
+            seen: start,
+        })
+    }
+    /// Whether the request is over, and if so whether it was accepted.
+    pub fn outcome(&mut self) -> Option<bool> {
+        let len = fs::metadata(&self.path).ok()?.len();
+        if len == self.seen {
+            return None;
+        }
+        // The call itself may have been written shortly before the request.
+        let from = self.start.saturating_sub(1 << 20);
+        let mut file = fs::File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut data = vec![];
+        file.take(len.checked_sub(from)?)
+            .read_to_end(&mut data)
+            .ok()?;
+        self.seen = len;
+        let (mut at, mut call, mut end) = (from, None, None);
+        for line in data.split_inclusive(|b| *b == b'\n') {
+            let new = at >= self.start;
+            at += line.len() as u64;
+            let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                // Half written, so look again even if nothing is added to it.
+                if new && !line.ends_with(b"\n") {
+                    self.seen = 0
+                }
+                continue;
+            };
+            for part in v["message"]["content"].as_array().into_iter().flatten() {
+                if v["type"] == "assistant"
+                    && part["type"] == "tool_use"
+                    && part["name"] == self.tool.as_str()
+                    && same(&part["input"], &self.input)
+                {
+                    (call, end) = (part["id"].as_str().map(String::from), None)
+                } else if new
+                    && v["type"] == "user"
+                    && part["type"] == "tool_result"
+                    && call.is_some()
+                    && part["tool_use_id"].as_str() == call.as_deref()
+                {
+                    end = Some(part["is_error"] != true)
+                }
+            }
+        }
+        end
+    }
 }
 /// Whether the current turn has its approvals checked by Codex's own reviewer
 /// (`approvals_reviewer = "auto_review"`). The hook runs before that reviewer, and its
@@ -362,6 +441,7 @@ pub fn collect(dir: &Path) -> Vec<Pending> {
             request: Request::tool(tool, &v["tool_input"]),
             reply,
             reviewed: reviewed(ai, &v),
+            record: Record::new(ai, &v),
         })
     }
     out

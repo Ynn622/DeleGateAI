@@ -1,15 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
-cargo build --locked --release --manifest-path src-tauri/Cargo.toml --bin telegram-ai-hub
+build=(cargo build --locked --release --manifest-path src-tauri/Cargo.toml --bin telegram-ai-hub)
+binary="$CARGO_TARGET_DIR/release/telegram-ai-hub"
+if [[ -n "${HUB_UNIVERSAL:-}" ]]; then
+  # One app for Apple Silicon and Intel. Used for releases.
+  "${build[@]}" --target aarch64-apple-darwin --target x86_64-apple-darwin
+  binary="$root/.local/universal"
+  lipo -create -output "$binary" "$CARGO_TARGET_DIR"/{aarch64,x86_64}-apple-darwin/release/telegram-ai-hub
+else
+  "${build[@]}"
+fi
 if [[ "$(uname -s)" != Darwin ]]; then
-  echo "$CARGO_TARGET_DIR/release/telegram-ai-hub"
+  echo "$binary"
   exit 0
 fi
 mkdir -p "$root/.local/Build"
 app="$(mktemp -d "$root/.local/Build/rust.XXXXXX")/DeleGateAI.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$CARGO_TARGET_DIR/release/telegram-ai-hub" "$app/Contents/MacOS/DeleGateAI"
+cp "$binary" "$app/Contents/MacOS/DeleGateAI"
 cp src-tauri/Info.plist "$app/Contents/"
 cp src-tauri/icons/AppIcon.icns "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist" >&2

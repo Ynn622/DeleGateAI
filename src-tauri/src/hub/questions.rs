@@ -21,6 +21,9 @@ pub(super) struct Question {
     pub(super) marked: Vec<usize>,
     /// Settled elsewhere. Only the message is left to update.
     pub(super) over: bool,
+    /// Answered on the computer, rather than dismissed there.
+    answered: bool,
+    record: Option<ask::Record>,
     /// What the message leaves out.
     pub(super) note: String,
     /// The hidden part could do something by itself, so the phone may not allow it.
@@ -47,6 +50,8 @@ impl Question {
             picked: vec![],
             marked: vec![],
             over: false,
+            answered: false,
+            record: None,
             note: String::new(),
             blind: false,
         }
@@ -301,6 +306,12 @@ impl Hub {
     }
     /// Close requests that ran out of time or were settled on the computer.
     pub(super) async fn sweep(&mut self) {
+        for q in self.questions.values_mut() {
+            if let Some(accepted) = q.record.as_mut().and_then(ask::Record::outcome) {
+                q.over = true;
+                q.answered = accepted && !q.request.choices.is_empty()
+            }
+        }
         let now = Instant::now();
         let over: Vec<String> = self
             .questions
@@ -313,6 +324,7 @@ impl Hub {
                 continue;
             };
             let state = match (&q.source, q.over || q.reply.closed()) {
+                (Source::Desktop(_), true) if q.answered => "✅ 已在電腦上回答",
                 (Source::Desktop(_), true) => "💻 電腦上已處理",
                 (Source::Desktop(_), false) => "⌛ 已逾時，留在電腦上處理",
                 (_, true) => "💻 已在別處處理",
@@ -347,8 +359,9 @@ impl Hub {
             };
             let from = (s.ai.clone(), s.asker(), s.cwd);
             let source = Source::Desktop(native);
-            self.put(Question::new(source, from, p.request, reply, limit))
-                .await
+            let mut q = Question::new(source, from, p.request, reply, limit);
+            q.record = p.record;
+            self.put(q).await
         }
     }
 }

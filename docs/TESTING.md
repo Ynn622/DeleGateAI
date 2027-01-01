@@ -1,4 +1,4 @@
-# 0.10.0 開發與驗收
+# 0.10.1 開發與驗收
 
 在專案根目錄執行。首次須能從 crates.io 下載 Cargo.lock 所列套件，後續可在套件備妥後設 CARGO_NET_OFFLINE=true。腳本會使用專案 .local 的 Cargo 快取、建置產物與測試暫存。若本機已有專案專用 Rust 工具鏈則優先使用。
 

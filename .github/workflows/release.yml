@@ -1,0 +1,25 @@
+name: 發行
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: bash scripts/test.sh
+      - name: 建置並上傳
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          grep -q "^version = \"${TAG#v}\"$" src-tauri/Cargo.toml
+          app="$(HUB_UNIVERSAL=1 bash scripts/build.sh | tail -1)"
+          lipo -archs "$app/Contents/MacOS/DeleGateAI"
+          tar -czf "DeleGateAI-${TAG#v}-macos.tar.gz" -C "$(dirname "$app")" DeleGateAI.app
+          shasum -a 256 "DeleGateAI-${TAG#v}-macos.tar.gz" | tee SHA256.txt
+          gh release create "$TAG" "DeleGateAI-${TAG#v}-macos.tar.gz" SHA256.txt --title "DeleGateAI ${TAG#v}" \
+            --notes "安裝方式見 [README](https://github.com/${{ github.repository }}#安裝)，更新內容見 [版本紀錄](https://github.com/${{ github.repository }}/blob/main/docs/CHANGELOG.md)。"

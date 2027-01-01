@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.10.0。DeleGateAI 是單一的 Mac 桌面程式：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.10.1。DeleGateAI 是單一的 Mac 桌面程式：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
@@ -113,7 +113,7 @@ flowchart TD
 ### 電腦端授權
 
 - 電腦端授權由 PermissionRequest hook 把請求放進 ask 資料夾並等待回覆檔。macOS 以 kqueue 得知資料夾變動並立刻處理，其他系統每半秒查看一次。所有 Telegram 請求共用一條 HTTP/2 連線。沒有回覆就不做決定，由電腦照常詢問。App 未執行、結束、關閉此功能，或手機上無法完整顯示時都走這條路。內容超過一則訊息時，先傳完整內容的檔案，再傳有按鈕的卡片。疑似密碼的部分會遮蔽並註明；遮住的部分可能含有指令時，手機上只能拒絕或留給電腦。
-- Claude Code 會同時在電腦與手機詢問，先回答者生效，手機期限 10 分鐘。Codex 要等 hook 結束才在電腦詢問，因此電腦 60 秒內有操作時不轉送，否則最多等 2 分鐘。由手機送進去的 Codex 訊息一律轉送，期限 10 分鐘。對話設定為由 Codex 自己審核（approvals_reviewer 為 auto_review）時一律不轉送，因為電腦上也不會問人；hook 會在 Codex 自己審核之前執行，轉送只會卡住工作。這項設定讀自對話紀錄最後一筆 turn_context，格式沒有正式文件，讀不到時照常轉送。
+- Claude Code 會同時在電腦與手機詢問，先回答者生效，手機期限 10 分鐘。電腦上先回答時 Claude Code 不會結束 hook，因此每半秒查看對話紀錄，出現該次工具呼叫的結果就收掉手機上的按鈕。Codex 要等 hook 結束才在電腦詢問，因此電腦 60 秒內有操作時不轉送，否則最多等 2 分鐘。由手機送進去的 Codex 訊息一律轉送，期限 10 分鐘。對話設定為由 Codex 自己審核（approvals_reviewer 為 auto_review）時一律不轉送，因為電腦上也不會問人；hook 會在 Codex 自己審核之前執行，轉送只會卡住工作。這項設定讀自對話紀錄最後一筆 turn_context，格式沒有正式文件，讀不到時照常轉送。
 - App 啟動的 Claude Code 不使用 HTTP hook。Clawd on Desk 會透過它自動拒絕沒有視窗的工作階段，使手機的決定失效。
 
 ### 與桌面版相通
