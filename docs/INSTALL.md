@@ -1,31 +1,46 @@
 # 安裝與連線
 
-大約 5 分鐘。需要一個 Telegram 帳號，以及已安裝並登入的 [Claude Code](https://code.claude.com/docs/en/setup) 或 [Codex CLI](https://developers.openai.com/codex/cli/)，兩個都用也可以。
+整個過程大約 5 分鐘。開始前，請先確認：
+
+- 你有 Telegram 帳號。
+- 電腦上已經安裝並登入 [Claude Code](https://code.claude.com/docs/en/setup) 或 [Codex CLI](https://developers.openai.com/codex/cli/)，有其中一個就可以。
+
+這份說明適用有桌面的電腦。沒有桌面的 Linux 主機請看 [終端機版](TERMINAL.md)，想從原始碼安裝請看 [開發說明](DEVELOPMENT.md)。
 
 ## 1. 安裝
 
 ### macOS（13 以上）
 
-```bash
-brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
-brew trust ynn622/delegateai
-brew install delegateai
-delegateai
-```
+1. 安裝。`brew trust` 表示你信任這個來源，Homebrew 對非官方來源都要求這一步：
 
-`brew trust` 表示你信任這個來源，Homebrew 對非官方來源都要求這一步。
+   ```bash
+   brew tap ynn622/delegateai https://github.com/Ynn622/DeleGateAI
+   ```
 
-### Ubuntu（22.04 以上，需要桌面環境）
+   ```bash
+   brew trust ynn622/delegateai && brew install delegateai
+   ```
 
-到 [發行頁](https://github.com/Ynn622/DeleGateAI/releases/latest) 下載 `.deb`，一般電腦選 `amd64`，ARM 電腦選 `arm64`。按兩下安裝，或在下載資料夾執行：
+2. 打開：
 
-```bash
-sudo apt install ./delegateai_*.deb
-```
+   ```bash
+   delegateai
+   ```
 
-裝好後從應用程式清單打開 DeleGateAI。還不支援沒有桌面的主機。
+選單列會出現門形圖示，設定視窗也會跳出來。
 
-打開後，選單列（Ubuntu 是右上角）會出現門形圖示，設定視窗也會跳出來。想從原始碼安裝，見 [開發說明](DEVELOPMENT.md)。
+### Ubuntu（22.04 以上）
+
+1. 到 [發行頁](https://github.com/Ynn622/DeleGateAI/releases/latest) 下載 `.deb`。一般電腦選 `amd64`，ARM 電腦選 `arm64`。
+2. 按兩下安裝，或在下載資料夾執行：
+
+   ```bash
+   sudo apt install ./delegateai_*.deb
+   ```
+
+3. 從應用程式清單打開 DeleGateAI。
+
+右上角會出現門形圖示，設定視窗也會跳出來。
 
 ## 2. 連接 Telegram
 
@@ -66,18 +81,30 @@ sudo apt install ./delegateai_*.deb
 
 ## 更新與移除
 
-下面是 macOS 的指令。Ubuntu 更新時重新下載安裝 `.deb`，移除用 `sudo apt remove delegateai`，其他步驟相同。
+更新後不用重新配對。移除前，先從選單取消「登入時自動啟動」和「電腦跑完也通知 Telegram」，再結束 App。
+
+### macOS
+
+更新後從選單結束 App，再執行 `delegateai`。系統可能會再問一次能否取用鑰匙圈。
 
 ```bash
 brew update && brew upgrade delegateai
 ```
 
-更新後從選單結束 App，再執行 `delegateai`。不用重新配對，macOS 可能會再問一次能否取用鑰匙圈。
-
-移除前先取消「登入時自動啟動」和「電腦跑完也通知 Telegram」，再結束 App：
+移除：
 
 ```bash
 brew uninstall delegateai
+```
+
+### Ubuntu
+
+更新時下載新的 `.deb` 再安裝一次，然後從選單結束 App 並重新打開。
+
+移除：
+
+```bash
+sudo apt remove delegateai
 ```
 
 ## 遇到問題
@@ -86,7 +113,8 @@ brew uninstall delegateai
 
 | 現象 | 怎麼辦 |
 | --- | --- |
-| 找不到門形圖示 | 選單列太滿時 macOS 會藏起來，關掉幾個圖示即可。再執行一次 `delegateai` 可以打開設定視窗 |
+| 找不到門形圖示（macOS） | 選單列太滿時會藏起來，關掉幾個圖示即可。再執行一次 `delegateai` 可以打開設定視窗 |
+| 找不到門形圖示（Ubuntu） | 確認系統的 AppIndicator 擴充功能已啟用。再打開一次 DeleGateAI 可以叫出設定視窗 |
 | 傳 `/start` 沒有回覆 | 確認私聊的是同一個 Bot，再從選單按「重新連線」 |
 | 配對逾時 | 按「重新連線」，改用新的配對指令 |
 | 沒有出現話題 | 回到步驟 ② 確認 Threaded Mode 已開啟，再重新連線 |

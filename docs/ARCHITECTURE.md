@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.11.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.12.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
@@ -9,7 +9,7 @@ flowchart TB
   phone["手機<br/>Telegram"] <--> tg["Telegram<br/>Bot API"]
   subgraph mac["你的 Mac"]
     subgraph app["DeleGateAI"]
-      ui["選單列與設定視窗<br/>main.rs、ui/"]
+      ui["選單列與設定視窗，或終端機<br/>desktop.rs、ui/、terminal.rs"]
       service["連線與配對<br/>service.rs"]
       hub["主迴圈<br/>hub.rs、hub/"]
       db[("SQLite<br/>對話、任務、待送結果")]
@@ -17,7 +17,7 @@ flowchart TB
       live["送進開著的對話<br/>live.rs"]
       notify["通知與授權<br/>notify.rs、ask.rs"]
     end
-    key["macOS 鑰匙圈<br/>Bot Token"]
+    key["系統鑰匙圈或私人檔案<br/>Bot Token"]
     cli["Claude Code CLI<br/>Codex CLI"]
     desk["桌面版與終端機裡<br/>開著的對話"]
   end
@@ -83,7 +83,7 @@ flowchart TD
 | 非同步執行 | Tokio | 同時處理收件、AI 程序與計時 |
 | 網路 | reqwest | 對 Telegram 的 HTTPS 連線，所有請求共用 |
 | 資料 | SQLite（rusqlite） | 對話、任務、訊息對應與待送結果 |
-| 憑證 | keyring | Token 存在 macOS 鑰匙圈 |
+| 憑證 | keyring | Token 存在系統鑰匙圈，終端機版存在權限 `0600` 的檔案 |
 | Codex | app-server | 以標準輸入輸出通訊 |
 | Claude Code | stream-json 與自製外掛 | 前者執行任務，後者把訊息送進開著的對話 |
 | 電腦端事件 | hook 與 kqueue | hook 把事件寫成檔案，系統立刻通知 App |
@@ -131,7 +131,9 @@ flowchart TD
 
 | src-tauri/ 內的位置 | 用途 |
 | --- | --- |
-| src/main.rs | 選單列、設定視窗與桌面命令 |
+| src/main.rs | 啟動環境，依編譯功能進入桌面版或終端機版 |
+| src/desktop.rs | 選單列、設定視窗與桌面命令（功能 `desktop`，預設） |
+| src/terminal.rs | 終端機設定、管理指令與 systemd 服務（功能 `terminal`，不含 Tauri） |
 | src/ai.rs | 支援的 AI 名單 |
 | src/service.rs | 配對、系統憑證庫、重連與背景執行 |
 | src/telegram.rs、rich.rs | Telegram Bot API、身分與話題檢查、訊息格式 |
@@ -167,7 +169,8 @@ flowchart TD
 | macOS Apple Silicon | 已完成本機建置、臨時簽章及 WebView 教學測試。使用 Keychain、系統 WebKit 和 LaunchAgent |
 | macOS Intel | 需在對應工具鏈和硬體重新驗證 |
 | Windows | 已配置 Windows 憑證後端及 ICO。需驗證 WebView2、CLI 路徑、登入自啟及中止子程序樹，未交付安裝包 |
-| Linux | 提供 `.deb`。已在 Ubuntu 22.04、24.04 容器（arm64、Xfce 面板）驗證安裝、設定視窗、托盤選單、鑰匙圈存取和自啟設定。尚未在實機連線 Telegram，也未測 GNOME。沒有閒置偵測，Codex 的授權會先問手機。不會把訊息直接送進開著的 Claude 對話 |
+| Linux 終端機 | 提供 amd64、arm64 單一檔案。已在 Debian 12（arm64）用模擬的 Telegram 驗證設定、配對、對話、授權、重開機與登出。尚未用真的 Bot 驗證 |
+| Linux 桌面 | 提供 `.deb`。已在 Ubuntu 22.04、24.04 容器（arm64、Xfce 面板）驗證安裝、設定視窗、托盤選單、鑰匙圈存取和自啟設定。尚未在實機連線 Telegram，也未測 GNOME。沒有閒置偵測，Codex 的授權會先問手機。不會把訊息直接送進開著的 Claude 對話 |
 
 系統 WebView、托盤與系統憑證庫仍屬平台元件。無法只由二進位大小推算常駐記憶體，尚未做同條件的新版與舊版記憶體測試。
 

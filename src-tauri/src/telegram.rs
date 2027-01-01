@@ -199,7 +199,11 @@ impl Api {
                 .http2_keep_alive_interval(Duration::from_secs(15))
                 .http2_keep_alive_timeout(Duration::from_secs(8))
                 .build()?,
-            base: format!("https://api.telegram.org/bot{token}"),
+            // Only a build made for tests can name another server.
+            base: format!(
+                "{}/bot{token}",
+                option_env!("HUB_TEST_API").unwrap_or("https://api.telegram.org")
+            ),
         })
     }
     pub async fn call(&self, method: &str, v: Value) -> Result<Value> {

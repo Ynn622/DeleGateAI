@@ -57,6 +57,7 @@ impl Ui {
         v.notify = on;
         v.revision += 1
     }
+    #[cfg(feature = "desktop")]
     pub fn page(&self, n: u8) {
         let mut v = self.view.lock().unwrap();
         v.page = n;
@@ -117,9 +118,54 @@ pub fn claude_home() -> PathBuf {
 pub fn plugin() -> PathBuf {
     home().join("claude-plugin")
 }
-pub fn credential() -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new("TelegramAIHub", "TelegramBot")?)
+#[cfg(feature = "desktop")]
+mod secret {
+    use super::*;
+    fn entry() -> Result<keyring::Entry> {
+        Ok(keyring::Entry::new("TelegramAIHub", "TelegramBot")?)
+    }
+    pub fn token() -> Result<Option<String>> {
+        match entry()?.get_password() {
+            Ok(token) => Ok(Some(token)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    pub fn save_token(token: &str) -> Result<()> {
+        Ok(entry()?.set_password(token)?)
+    }
 }
+/// Computers without a desktop have no keyring, so a file only the user can read.
+#[cfg(not(feature = "desktop"))]
+mod secret {
+    use super::*;
+    use std::io::{ErrorKind, Write};
+    fn file() -> PathBuf {
+        home().join("token")
+    }
+    pub fn token() -> Result<Option<String>> {
+        match fs::read_to_string(file()) {
+            Ok(token) => Ok(Some(token.trim().into())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    pub fn save_token(token: &str) -> Result<()> {
+        // Created with mode 0600, and replaced as a whole.
+        let mut tmp = tempfile::NamedTempFile::new_in(home())?;
+        tmp.write_all(token.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(file())?;
+        Ok(())
+    }
+    pub fn forget_token() -> Result<()> {
+        match fs::remove_file(file()) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+pub use secret::*;
 pub fn home() -> PathBuf {
     dirs::data_dir()
         .expect("data directory")
@@ -200,12 +246,12 @@ pub(crate) async fn pair(
                 }
                 let notice = api.notice(
                     chat,
-                    "⏳ 已收到配對請求。請在 2 分鐘內回到電腦核對帳號，按「確認配對」。",
+                    "⏳ 已收到配對請求。請在 2 分鐘內回到電腦核對帳號並確認。",
                 );
                 let (approved, _) = tokio::join!(ui.verify_owner(&m["from"]), notice);
                 if approved != Some(true) {
                     let reason = if approved.is_none() {
-                        "配對逾時，未開放存取。請在電腦按「重新連線」再試。"
+                        "配對逾時，未開放存取。請在電腦重新連線再試。"
                     } else {
                         "電腦已拒絕配對，未開放存取。"
                     };
@@ -290,9 +336,13 @@ async fn serve(ui: Ui, token: String, replace: bool, selected: Option<Agents>) -
         }
     };
     if replace {
-        credential()?
-            .set_password(&token)
-            .map_err(|_| Told("無法更新系統憑證庫，請先解鎖"))?
+        save_token(&token).map_err(|_| {
+            Told(if cfg!(feature = "desktop") {
+                "無法更新系統憑證庫，請先解鎖"
+            } else {
+                "無法儲存 Token，請檢查資料夾權限"
+            })
+        })?
     }
     let id = bot["id"].as_i64().unwrap();
     let username = bot["username"].as_str().unwrap();
@@ -380,7 +430,11 @@ impl Worker {
         ui.clear();
         ui.update(
             "checking",
-            "正在驗證連線…若系統詢問鑰匙圈權限，請按允許。",
+            if cfg!(feature = "desktop") {
+                "正在驗證連線…若系統詢問鑰匙圈權限，請按允許。"
+            } else {
+                "正在驗證連線…"
+            },
             3,
             |v| {
                 v.bot.clear();

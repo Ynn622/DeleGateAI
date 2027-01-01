@@ -279,7 +279,8 @@ pub fn toggle(on: bool, inbox: &Path, agents: Agents) -> Vec<&'static str> {
     }
     apply(on, inbox, agents)
 }
-fn apply(on: bool, inbox: &Path, agents: Agents) -> Vec<&'static str> {
+/// Without remembering it as the user's choice.
+pub fn apply(on: bool, inbox: &Path, agents: Agents) -> Vec<&'static str> {
     if on && (fs::create_dir_all(inbox).is_err() || install_script(inbox).is_err()) {
         return vec!["codex", "claude"];
     }

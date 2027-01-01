@@ -1,38 +1,48 @@
 [package]
 name = "telegram-ai-hub"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 license = "MIT"
 publish = false
 
+[features]
+default = ["desktop"]
+# Without it: setup and control in the terminal, and one file that needs no system libraries.
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:keyring", "dep:open", "reqwest/native-tls-alpn"]
+terminal = ["reqwest/rustls-tls"]
+
+[[example]]
+name = "wizard"
+required-features = ["desktop"]
+
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version="2", optional=true }
 
 [dependencies]
-tauri = { version="2", features=["tray-icon","image-png","custom-protocol"] }
-tauri-plugin-autostart = "2"
-tauri-plugin-single-instance = "2"
+tauri = { version="2", optional=true, features=["tray-icon","image-png","custom-protocol"] }
+tauri-plugin-autostart = { version="2", optional=true }
+tauri-plugin-single-instance = { version="2", optional=true }
 tokio = {version="1", features=["full"]}
 tokio-util = "0.7"
 anyhow = "1"
 tempfile = "3"
-reqwest = {version="0.12", features=["json","native-tls-alpn"]}
+reqwest = {version="0.12", default-features=false, features=["json","charset","http2","system-proxy"]}
 rusqlite = {version="0.37", features=["bundled"]}
 serde = {version="1", features=["derive"]}
 serde_json = {version="1", features=["preserve_order"]}
-uuid = {version="1", features=["v4"]}
+uuid = {version="1", features=["v4","serde"]}
 regex = "1"
 base64 = "0.22"
 dirs = "6"
 fs2 = "0.4"
 libc = "0.2"
-open = "5"
+open = { version="5", optional=true }
 [target.'cfg(target_os="macos")'.dependencies]
-keyring = {version="3", features=["apple-native"]}
+keyring = {version="3", optional=true, features=["apple-native"]}
 [target.'cfg(windows)'.dependencies]
-keyring = {version="3", features=["windows-native"]}
+keyring = {version="3", optional=true, features=["windows-native"]}
 [target.'cfg(target_os="linux")'.dependencies]
-keyring = {version="3", features=["sync-secret-service","crypto-rust"]}
+keyring = {version="3", optional=true, features=["sync-secret-service","crypto-rust"]}
 [profile.release]
 strip = true
 opt-level = "s"

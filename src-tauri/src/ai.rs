@@ -53,6 +53,7 @@ pub fn model(id: &str) -> String {
     name.trim().chars().take(40).collect()
 }
 /// Shown where a further assistant will go.
+#[cfg(feature = "desktop")]
 pub const MORE: &str = "更多 AI（規劃中）";
 
 impl Ai {

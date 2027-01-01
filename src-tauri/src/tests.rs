@@ -3029,6 +3029,7 @@ fn passing_trouble_leaves_the_status_line() {
     assert_eq!(ui.get().status, "結果等待重送");
 }
 /// The system's own store for the token. Uses an entry of its own and removes it.
+#[cfg(feature = "desktop")]
 #[test]
 #[ignore]
 fn live_keyring() {
