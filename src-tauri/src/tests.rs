@@ -1311,9 +1311,11 @@ async fn computer_requests_return_to_the_computer() {
     wait_for(&mut h, &log, 4).await;
     drop(h);
     assert_eq!(output(child), Value::Null);
-    // Switched off or never started: no wait at all.
+    // Switched off or never started: no wait at all. The request is more than a pipe holds,
+    // so writing it fails if the hook leaves without reading.
     let start = std::time::Instant::now();
-    assert_eq!(output(ask_hook("claude", &asks, &ask("d"))), Value::Null);
+    let long = ask(&"d".repeat(300_000));
+    assert_eq!(output(ask_hook("claude", &asks, &long)), Value::Null);
     assert!(start.elapsed() < Duration::from_secs(1));
 }
 #[cfg(unix)]
@@ -3025,4 +3027,14 @@ fn passing_trouble_leaves_the_status_line() {
     ui.status("結果等待重送");
     h.recovered();
     assert_eq!(ui.get().status, "結果等待重送");
+}
+/// The system's own store for the token. Uses an entry of its own and removes it.
+#[test]
+#[ignore]
+fn live_keyring() {
+    let entry = keyring::Entry::new("DeleGateAI test", "test").unwrap();
+    entry.set_password("秘密").unwrap();
+    assert_eq!(entry.get_password().unwrap(), "秘密");
+    entry.delete_credential().unwrap();
+    assert!(entry.get_password().is_err());
 }
