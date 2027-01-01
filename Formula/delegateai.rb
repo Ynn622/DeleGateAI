@@ -1,8 +1,8 @@
 class Delegateai < Formula
   desc "Control Claude Code and Codex on your Mac from Telegram"
   homepage "https://github.com/Ynn622/DeleGateAI"
-  url "https://github.com/Ynn622/DeleGateAI/releases/download/v0.12.0/DeleGateAI-0.12.0-macos.tar.gz"
-  sha256 "76fd42768ad8d6febd18126a5a4d237cb273339d2644c41c9ea50d3dfce500ce"
+  url "https://github.com/Ynn622/DeleGateAI/releases/download/v0.13.0/DeleGateAI-0.13.0-macos.tar.gz"
+  sha256 "5af56ec1eca30d52843aa6ff01dbb8039ed2ad4554cdfe509da217a8c39fc109"
   license "MIT"
 
   depends_on macos: :ventura
