@@ -15,6 +15,8 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
+const QUIET: &str = "安靜模式";
+
 struct Desktop {
     ui: Ui,
     worker: Mutex<Option<Worker>>,
@@ -240,6 +242,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let notices = Submenu::with_items(&h, "通知與授權", true, &[&desktop_notice, &approvals])?;
 
+    let loud = item("quiet0", "恢復聲音", false)?;
+    let quiet = Submenu::with_items(
+        &h,
+        QUIET,
+        true,
+        &[
+            &item("quiet30", "30 分鐘", true)?,
+            &item("quiet60", "1 小時", true)?,
+            &item("quiet120", "2 小時", true)?,
+            &item("quiet480", "8 小時", true)?,
+            &line()?,
+            &loud,
+        ],
+    )?;
     let bot = Submenu::with_items(
         &h,
         "Bot 與連線",
@@ -264,25 +280,35 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &status,
             &count,
             &pause,
+            &quiet,
             &line()?,
             &agents,
             &notices,
             &bot,
             &line()?,
             &login,
+            &line()?,
+            &item(
+                "version",
+                concat!("版本 ", env!("CARGO_PKG_VERSION")),
+                false,
+            )?,
             &item("quit", "結束 DeleGateAI", true)?,
         ],
     )?;
     // macOS paints the one-colour icon to suit the menu bar. Others show it as it is.
-    let icon = tauri::image::Image::from_bytes(if cfg!(target_os = "macos") {
-        include_bytes!("../icons/tray.png").as_slice()
-    } else {
-        include_bytes!("../icons/icon.png").as_slice()
-    })?;
+    let icon = |quiet: bool| {
+        tauri::image::Image::from_bytes(match (cfg!(target_os = "macos"), quiet) {
+            (true, false) => include_bytes!("../icons/tray.png").as_slice(),
+            (true, true) => include_bytes!("../icons/tray-quiet.png").as_slice(),
+            (false, false) => include_bytes!("../icons/icon.png").as_slice(),
+            (false, true) => include_bytes!("../icons/icon-quiet.png").as_slice(),
+        })
+    };
     let pause_handler = pause.clone();
     let notice_item = desktop_notice.clone();
-    TrayIconBuilder::new()
-        .icon_templated(icon)
+    let tray = TrayIconBuilder::new()
+        .icon_templated(icon(false)?)
         .tooltip("DeleGateAI")
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -338,6 +364,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     });
                     let _ = approvals.set_checked(notify::approvals(&inbox));
                 }
+                id if id.starts_with("quiet") => {
+                    let minutes = id[5..].parse().unwrap_or(0);
+                    if service::set_quiet(minutes).is_err() {
+                        d.ui.status("無法更新安靜模式，請檢查資料夾權限")
+                    }
+                }
                 "login" => {
                     let manager = app.autolaunch();
                     let result = if login.is_checked().unwrap_or(false) {
@@ -366,7 +398,18 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || {
         let mut prev = (String::new(), 0, false, 0);
         let mut shown = None;
+        let mut silent = None;
         loop {
+            let until = telegram::quiet(&service::quiet_file());
+            if silent != until {
+                silent = until;
+                let label = service::quiet_label();
+                let _ = loud.set_enabled(label.is_some());
+                if let Ok(icon) = icon(label.is_some()) {
+                    let _ = tray.set_icon_templated(Some(icon));
+                }
+                let _ = quiet.set_text(label.map_or(QUIET.into(), |l| format!("{QUIET}：{l}")));
+            }
             let v = ui.get();
             let paused = ui.paused.load(Ordering::Relaxed);
             if prev.0 != v.status || prev.2 != paused {

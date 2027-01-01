@@ -174,6 +174,19 @@ pub fn home() -> PathBuf {
 pub fn inbox() -> PathBuf {
     home().join("inbox")
 }
+pub fn quiet_file() -> PathBuf {
+    home().join("quiet")
+}
+/// Let messages arrive without a sound for a while. 0 ends that.
+pub fn set_quiet(minutes: i64) -> Result<()> {
+    let until = if minutes > 0 { now() + minutes * 60 } else { 0 };
+    Ok(fs::write(quiet_file(), until.to_string())?)
+}
+/// What the menu says about it, such as 安靜到 15:30.
+pub fn quiet_label() -> Option<String> {
+    let until = crate::telegram::quiet(&quiet_file())?;
+    Some(format!("安靜到 {}", crate::store::time_of_day(until)?))
+}
 pub fn account(m: &Value, command: &str) -> bool {
     m["chat"]["type"] == "private"
         && m["from"]["id"]
@@ -322,7 +335,8 @@ async fn ensure_topics(api: &Api, path: &Path, b: &mut Binding) -> Result<()> {
     Ok(())
 }
 async fn serve(ui: Ui, token: String, replace: bool, selected: Option<Agents>) -> Result<()> {
-    let api = Api::new(&token)?;
+    let mut api = Api::new(&token)?;
+    api.quiet = quiet_file();
     let mut wait = 1;
     let bot = loop {
         match api.check().await {

@@ -28,6 +28,10 @@ pub(super) struct Question {
     pub(super) note: String,
     /// The hidden part could do something by itself, so the phone may not allow it.
     pub(super) blind: bool,
+    /// Native ID of the conversation that asks, if it has one yet.
+    pub(super) talk: String,
+    danger: Option<&'static str>,
+    routine: bool,
 }
 impl Question {
     pub(super) fn new(
@@ -38,6 +42,12 @@ impl Question {
         limit: Duration,
     ) -> Self {
         Self {
+            talk: match &source {
+                Source::Desktop(native) => native.clone(),
+                Source::Job(_) => String::new(),
+            },
+            danger: request.danger(&cwd),
+            routine: request.routine(&cwd),
             source,
             ai,
             place,
@@ -86,6 +96,9 @@ impl Question {
             }
             return (text, (0, 0));
         }
+        if let Some(danger) = self.danger {
+            text += &format!("⚠️ {danger}\n")
+        }
         text += &format!("{}\n\n", r.summary);
         let code = (len(&text), len(&r.detail));
         text += &r.detail;
@@ -105,6 +118,11 @@ impl Question {
             }
         }
         (text, code)
+    }
+    /// Whether its conversation could be trusted with this. Call after `prepare`.
+    fn trustable(&self) -> bool {
+        // The button carries the ID, and Telegram allows 64 bytes.
+        self.routine && !self.blind && (1..=50).contains(&self.talk.len())
     }
     /// Make the request fit for a chat: hide secrets and shorten what is too long.
     /// Returns the whole text if the message shows only a part of it, or `None` in
@@ -162,7 +180,11 @@ impl Question {
 impl Hub {
     /// Put a request in front of the owner, or hand it back at once.
     pub(super) async fn put(&mut self, mut q: Question) {
-        let ready = match q.prepare() {
+        let ready = q.prepare();
+        if self.trusts(&q) {
+            return q.reply.send(&q.request, Answer::Allow);
+        }
+        let ready = match ready {
             None => false,
             Some(None) => true,
             Some(Some(whole)) => {
@@ -198,6 +220,47 @@ impl Hub {
             }
         }
     }
+    /// Whether the owner already agreed to this, by trusting the conversation.
+    fn trusts(&self, q: &Question) -> bool {
+        q.trustable() && self.trusted.contains(&q.talk)
+    }
+    /// Let a conversation go ahead with ordinary actions until the app ends.
+    pub(super) async fn trust(&mut self, k: &str) {
+        let Some(q) = self.questions.get(k).filter(|q| q.trustable()) else {
+            return;
+        };
+        self.trusted.insert(q.talk.clone());
+        self.settle(k, Answer::Allow).await;
+        let waiting: Vec<String> = self
+            .questions
+            .iter()
+            .filter(|(_, q)| self.trusts(q))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in waiting {
+            self.settle(&k, Answer::Allow).await
+        }
+    }
+    /// Ask again each time: in one conversation, or in all if `id` is empty.
+    pub(super) async fn distrust(&mut self, ai: Option<&str>, q: &Value, id: &str) -> Result<()> {
+        if id.is_empty() {
+            self.trusted.clear();
+            return self.refresh(ai, q).await;
+        }
+        self.trusted.remove(id);
+        self.acknowledge(q, "這個對話恢復每次詢問");
+        let gone = self
+            .api
+            .call(
+                "editMessageReplyMarkup",
+                json!({"chat_id":self.b.owner,"message_id":q["message"]["message_id"]}),
+            )
+            .await;
+        match gone {
+            Err(e) if !rejected(&e) => Err(e),
+            _ => Ok(()),
+        }
+    }
     pub(super) async fn show_question(&mut self, k: &str) -> Result<()> {
         let Some(q) = self.questions.get(k) else {
             return Ok(());
@@ -206,7 +269,7 @@ impl Hub {
         let (text, code) = q.render(None);
         let desktop = matches!(q.source, Source::Desktop(_));
         let choice = q.request.choices.get(step).cloned();
-        let (marked, blind) = (q.marked.clone(), q.blind);
+        let (marked, blind, trustable) = (q.marked.clone(), q.blind, q.trustable());
         let mut rows = vec![];
         if let Some(c) = choice {
             for (n, (label, _)) in c.options.iter().enumerate() {
@@ -234,7 +297,14 @@ impl Hub {
                 row.push(self.button(&ai, "允許一次", Action::Reply(k.into(), Answer::Allow)))
             }
             row.push(self.button(&ai, "拒絕", Action::Reply(k.into(), Answer::Deny)));
-            rows.push(row)
+            rows.push(row);
+            if trustable {
+                rows.push(vec![self.button(
+                    &ai,
+                    "這個對話都允許",
+                    Action::Trust(k.into()),
+                )])
+            }
         }
         if desktop {
             rows.push(vec![self.button(
@@ -277,7 +347,9 @@ impl Hub {
         let Some(mut q) = self.questions.remove(k) else {
             return;
         };
+        let trusted = answer == Answer::Allow && self.trusts(&q);
         let state = match &answer {
+            Answer::Allow if trusted => "✅ 已允許，這個對話之後自動允許",
             Answer::Allow => "✅ 已允許一次",
             Answer::Deny => "🚫 已拒絕",
             Answer::Leave => "💻 留在電腦上處理",
@@ -294,14 +366,20 @@ impl Hub {
             } else {
                 state
             },
+            if trusted && !stopped {
+                let data = format!("{DISTRUST}{}", q.talk);
+                vec![vec![json!({"text":"恢復每次詢問","callback_data":data})]]
+            } else {
+                vec![]
+            },
         )
         .await
     }
-    pub(super) async fn mark(&self, q: &Question, state: &str) {
+    pub(super) async fn mark(&self, q: &Question, state: &str, rows: Vec<Vec<Value>>) {
         let (text, code) = q.render(Some(state));
         let _ = self
             .api
-            .card(&self.b, &q.ai, &text, code, vec![], Some(q.mid))
+            .card(&self.b, &q.ai, &text, code, rows, Some(q.mid))
             .await;
     }
     /// Close requests that ran out of time or were settled on the computer.
@@ -336,7 +414,7 @@ impl Hub {
                 Answer::Leave
             };
             q.reply.send(&q.request, answer);
-            self.mark(&q, state).await
+            self.mark(&q, state, vec![]).await
         }
     }
     /// Requests from programs on the computer.
@@ -348,7 +426,8 @@ impl Hub {
             // Codex asks on screen only after this decision. Someone sitting at the
             // computer should not have to wait for the phone first.
             let present = s.ai == "codex" && !remote && (self.idle)() < 60.0;
-            if !self.b.agents.enabled(&s.ai) || present || p.reviewed {
+            let trusted = self.trusted.contains(&native) && p.request.routine(&s.cwd);
+            if !self.b.agents.enabled(&s.ai) || (present && !trusted) || p.reviewed {
                 reply.send(&p.request, Answer::Leave);
                 continue;
             }

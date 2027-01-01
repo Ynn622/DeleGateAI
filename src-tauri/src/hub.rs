@@ -48,6 +48,8 @@ const CLOSE: &str = "close";
 const REFRESH: &str = "refresh";
 /// Before the ID of a task that did not run. Kept on disk, so it works after a restart.
 const AGAIN: &str = "again";
+/// Before the ID of a conversation that is no longer trusted. Without one, all of them.
+const DISTRUST: &str = "ask";
 /// Status lines about trouble that passes by itself.
 const BROKEN: &str = "網路中斷，正在重連";
 const UNSENT: &str = "結果等待重送";
@@ -63,6 +65,8 @@ enum Action {
     Now(i64),
     /// Answers to a question, by question key.
     Reply(String, Answer),
+    /// Allow this, and ordinary actions of the same conversation from now on.
+    Trust(String),
     /// Step and option. Several may be marked before `Next`.
     Pick(String, usize, usize),
     Next(String, usize),
@@ -70,7 +74,7 @@ enum Action {
 impl Action {
     fn question(&self) -> Option<&String> {
         match self {
-            Self::Reply(k, _) | Self::Pick(k, ..) | Self::Next(k, _) => Some(k),
+            Self::Reply(k, _) | Self::Trust(k) | Self::Pick(k, ..) | Self::Next(k, _) => Some(k),
             _ => None,
         }
     }
@@ -103,6 +107,8 @@ pub struct Hub {
     buttons: HashMap<String, Button>,
     running: HashMap<i64, Running>,
     questions: HashMap<String, Question>,
+    /// Conversations that may do ordinary things without asking. Never kept on disk.
+    trusted: HashSet<String>,
     bus: Bus,
     events: mpsc::UnboundedReceiver<Event>,
     /// Results Telegram refuses outright. Kept on disk, tried again on reconnect.
@@ -190,6 +196,7 @@ impl Hub {
             buttons: HashMap::new(),
             running: HashMap::new(),
             questions: HashMap::new(),
+            trusted: HashSet::new(),
             bus,
             events,
             held: HashSet::new(),
@@ -516,7 +523,10 @@ impl Hub {
                 let place = format!("{} · #{id}", j.s.asker());
                 let from = (j.s.ai.clone(), place, j.s.cwd.clone());
                 let reply = Reply::Job(Some(reply));
-                let q = Question::new(Source::Job(id), from, request, reply, LIMIT);
+                // The ID may have become known only since the task started.
+                let talk = self.db.session(&j.s.id)?.native.unwrap_or_default();
+                let mut q = Question::new(Source::Job(id), from, request, reply, LIMIT);
+                q.talk = talk;
                 self.put(q).await
             }
             Event::Model(id, model) => {
@@ -532,9 +542,11 @@ impl Hub {
                     )?
                 }
             }
-            Event::Limits(ai, limits) => self
-                .db
-                .set(&format!("limits{ai}"), &json!([now(), limits]).to_string())?,
+            Event::Limits(ai, limits) => {
+                self.keep_limits(ai, &limits)?;
+                // Said again after the next reading, if it did not arrive.
+                let _ = self.warn(ai, &limits).await;
+            }
             Event::Plugin => {
                 let text = "✅ 已設定好 Claude Code。請在電腦上完全結束 Claude 再重新打開，之後從這裡傳的訊息會直接出現在開著的對話。";
                 // Only a notice. Losing it must not end the connection.
@@ -636,7 +648,7 @@ impl Hub {
                                 }
                                 _=ticker.tick()=>{
                                 self.buttons.retain(|_,b|b.expires>Instant::now());
-                if checked.is_none_or(|t: Instant| t.elapsed().as_secs() >= 600){checked=Some(Instant::now());self.check();self.db.expire(now())?}
+                if checked.is_none_or(|t: Instant| t.elapsed().as_secs() >= 600){checked=Some(Instant::now());self.check();self.watch_limits();self.db.expire(now())?}
                                 if self.flush().await.is_err(){self.ui.status(UNSENT)}
                                 // Only a convenience, and tried again later.
                                 let _=self.import().await;

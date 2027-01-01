@@ -25,22 +25,90 @@ impl Hub {
         thread: Option<i64>,
         edit: Option<i64>,
     ) -> Result<()> {
-        if ai.unwrap_or("codex") == "codex" && self.b.agents.codex {
-            if let Ok(limits) = agents::codex_limits().await {
-                self.db
-                    .set("limitscodex", &json!([now(), limits]).to_string())?
+        let fresh = |id: &'static str| {
+            let wanted = ai.is_none_or(|ai| ai == id) && self.b.agents.enabled(id);
+            async move {
+                if !wanted {
+                    return None;
+                }
+                Some((id, agents::limits(id).await.ok()?))
             }
+        };
+        let (claude, codex) = tokio::join!(fresh("claude"), fresh("codex"));
+        for (ai, limits) in [claude, codex].into_iter().flatten() {
+            self.keep_limits(ai, &limits)?
         }
         let lines = match ai {
             Some(ai) => self.status_lines(ai, now())?,
             None => self.overview_lines(now())?,
         };
-        let rows = vec![vec![json!({"text":"🔄 重新整理","callback_data":REFRESH})]];
+        let mut rows = vec![vec![json!({"text":"🔄 重新整理","callback_data":REFRESH})]];
+        if !self.trusted.is_empty() {
+            rows.push(vec![
+                json!({"text":"全部恢復每次詢問","callback_data":DISTRUST}),
+            ])
+        }
         match self.api.list(&self.b, thread, &lines, rows, edit).await {
             // Telegram refuses an edit that changes nothing.
             Err(e) if edit.is_some() && rejected(&e) => Ok(()),
             done => done,
         }
+    }
+    pub(super) fn keep_limits(&self, ai: &str, limits: &[agents::Limit]) -> Result<()> {
+        let text = json!([now(), limits]).to_string();
+        self.db.set(&format!("limits{ai}"), &text)
+    }
+    /// Read how much is left now and then. The results come back as events.
+    pub(super) fn watch_limits(&self) {
+        if !self.check_hooks {
+            return;
+        }
+        for ai in crate::ai::ALL.iter().map(|a| a.id) {
+            if self.b.agents.enabled(ai) {
+                let bus = self.bus.clone();
+                tokio::spawn(async move {
+                    if let Ok(limits) = agents::limits(ai).await {
+                        let _ = bus.send(Event::Limits(ai, limits));
+                    }
+                });
+            }
+        }
+    }
+    /// Tell the owner when little is left: at 20 and at 10 percent, once per period.
+    pub(super) async fn warn(&self, ai: &str, limits: &[agents::Limit]) -> Result<()> {
+        let now = now();
+        for (title, left, reset) in limits {
+            let key = format!("warned{ai}{title}");
+            let Some(level) = [10, 20].into_iter().find(|l| left <= l) else {
+                if !self.db.meta(&key).is_empty() {
+                    self.db.set(&key, "")?
+                }
+                continue;
+            };
+            let over = *reset > 0 && *reset <= now;
+            let told = self.saved(&key);
+            // The same period, although its end may be reported a little differently.
+            let same = told[0].as_i64().is_some_and(|at| (at - reset).abs() < 1800);
+            if over || (same && told[1].as_i64().is_some_and(|l| l <= level)) {
+                continue;
+            }
+            let name = crate::ai::ALL
+                .iter()
+                .find(|a| a.id == ai)
+                .map_or(ai, |a| a.name);
+            let mut text = if *left > 0 {
+                format!("⚠️ {name} 的 {title}剩 {left}%")
+            } else {
+                format!("⛔ {name} 的 {title}用完了")
+            };
+            if *reset > 0 {
+                let wait = countdown(reset - now);
+                text += &format!("\n↻ {wait} 後重置（{}）", self.db.clock(*reset)?)
+            }
+            self.say(ai, &text).await?;
+            self.db.set(&key, &json!([reset, level]).to_string())?
+        }
+        Ok(())
     }
     /// Renew a status message after its button was pressed.
     pub(super) async fn refresh(&mut self, ai: Option<&str>, q: &Value) -> Result<()> {
@@ -140,16 +208,11 @@ impl Hub {
             }
         }
         if list.is_empty() {
-            let why = if ai == "codex" {
-                "暫時讀不到，請稍後再試。"
-            } else {
-                "從手機執行過一次任務後才會顯示。"
-            };
-            out.push((false, why.into()))
+            out.push((false, "暫時讀不到，請稍後再試。".into()))
         }
         Ok((out, v[0].as_i64()))
     }
-    pub(super) fn state_lines(&self) -> Vec<(bool, String)> {
+    pub(crate) fn state_lines(&self) -> Vec<(bool, String)> {
         let state = match (self.paused(), self.running.len()) {
             (true, 0) => "⏸ 已暫停新任務".to_string(),
             (true, n) => format!("⏸ 已暫停新任務 · {n} 個任務執行中"),
@@ -157,6 +220,15 @@ impl Hub {
             (_, n) => format!("🟢 已連線 · {n} 個任務執行中"),
         };
         let mut out = vec![(false, state)];
+        if !self.trusted.is_empty() {
+            let n = self.trusted.len();
+            out.push((false, format!("🔓 {n} 個對話自動允許一般操作")))
+        }
+        if let Some(until) = self.api.quiet() {
+            if let Ok(at) = self.db.clock(until) {
+                out.push((false, format!("🔕 安靜到 {at}")))
+            }
+        }
         for p in self.saved("health").as_array().into_iter().flatten() {
             out.push((false, format!("⚠️ {}", p.as_str().unwrap_or_default())))
         }

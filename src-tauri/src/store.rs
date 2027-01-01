@@ -436,3 +436,21 @@ impl Store {
         Ok(())
     }
 }
+/// The Unix time of a moment such as `2027-01-01T16:50:00+00:00`.
+pub fn moment(text: &str) -> Option<i64> {
+    Connection::open_in_memory()
+        .ok()?
+        .query_row("select unixepoch(?1)", [text], |r| r.get(0))
+        .ok()?
+}
+/// A moment on this computer's clock, such as 15:30.
+pub fn time_of_day(at: i64) -> Option<String> {
+    Connection::open_in_memory()
+        .ok()?
+        .query_row(
+            "select strftime('%H:%M',?1,'unixepoch','localtime')",
+            [at],
+            |r| r.get(0),
+        )
+        .ok()
+}

@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.12.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.13.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
@@ -114,6 +114,10 @@ flowchart TD
 
 - 電腦端授權由 PermissionRequest hook 把請求放進 ask 資料夾並等待回覆檔。macOS 以 kqueue 得知資料夾變動並立刻處理，其他系統每半秒查看一次。所有 Telegram 請求共用一條 HTTP/2 連線。沒有回覆就不做決定，由電腦照常詢問。App 未執行、結束、關閉此功能，或手機上無法完整顯示時都走這條路。內容超過一則訊息時，先傳完整內容的檔案，再傳有按鈕的卡片。疑似密碼的部分會遮蔽並註明；遮住的部分可能含有指令時，手機上只能拒絕或留給電腦。
 - Claude Code 會同時在電腦與手機詢問，先回答者生效，手機期限 10 分鐘。電腦上先回答時 Claude Code 不會結束 hook，因此每半秒查看對話紀錄，出現該次工具呼叫的結果就收掉手機上的按鈕。Codex 要等 hook 結束才在電腦詢問，因此電腦 60 秒內有操作時不轉送，否則最多等 2 分鐘。由手機送進去的 Codex 訊息一律轉送，期限 10 分鐘。對話設定為由 Codex 自己審核（approvals_reviewer 為 auto_review）時一律不轉送，因為電腦上也不會問人；hook 會在 Codex 自己審核之前執行，轉送只會卡住工作。這項設定讀自對話紀錄最後一筆 turn_context，格式沒有正式文件，讀不到時照常轉送。
+- 授權內容由 danger.rs 判斷是否需要留意：拆解 shell 指令（含引號、管線、`$()` 與 `bash -c`），並檢查寫入的檔案是否在專案外。它看不到腳本檔的內容，只是提醒，不是防護。看不懂的寫法一律當成需要留意。
+- 「這個對話都允許」以對話的原生 ID 記在記憶體，不寫入硬碟。只放行指令、專案內的檔案修改、讀取與網頁查詢，而且不能有需要留意的地方或被遮蔽的指令；MCP 與其他工具一律詢問。
+- 額度每 10 分鐘讀一次：Codex 用 app-server 的 account/rateLimits/read，Claude Code 用 stream-json 的 get_usage 控制要求。兩者都不送出對話，也不耗額度。get_usage 沒有正式文件，讀不到時保留上次的數字。
+- 安靜模式把結束時間寫在資料夾的 quiet 檔，傳送時加上 disable_notification。選單與終端機指令寫的是同一個檔案。
 - App 啟動的 Claude Code 不使用 HTTP hook。Clawd on Desk 會透過它自動拒絕沒有視窗的工作階段，使手機的決定失效。
 
 ### 與桌面版相通
@@ -146,6 +150,7 @@ flowchart TD
 | src/store.rs、schema.sql | SQLite |
 | src/agents.rs | 執行 Codex 與 Claude Code，讀取歷史 |
 | src/ask.rs、notify.rs、watch.rs、hook.sh | 電腦端授權、完成通知與 hook |
+| src/danger.rs | 判斷哪些動作需要留意 |
 | src/live.rs、plugin/ | 把訊息送進開著的 Claude 對話 |
 | src/images.rs | 圖片收發與可傳送範圍檢查 |
 

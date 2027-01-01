@@ -1,5 +1,5 @@
 use crate::{
-    ask::{Answer, Request, LIMIT},
+    ask::{Act, Answer, Request, LIMIT},
     images,
     store::Session,
     telegram::redact,
@@ -362,6 +362,21 @@ fn transcript_start(path: &Path, id: &str) -> Option<(PathBuf, bool)> {
     None
 }
 /// List every file with its full path. Only the diff may be shortened, and says so.
+/// The files of a change, and whether any of them goes away.
+fn written(changes: &Value) -> Act {
+    let mut files = vec![];
+    let mut removed = false;
+    for c in changes.as_array().into_iter().flatten() {
+        removed |= c["kind"]["type"] == "delete";
+        for path in [&c["path"], &c["kind"]["move_path"]] {
+            files.extend(path.as_str().map(String::from))
+        }
+    }
+    if files.is_empty() {
+        return Act::Other;
+    }
+    Act::Files(files, removed)
+}
 fn describe(changes: &Value) -> String {
     let changes = changes.as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = String::new();
@@ -426,7 +441,62 @@ async fn codex_call(method: &str, params: Value) -> Result<Value> {
     })
     .await?
 }
-pub async fn codex_limits() -> Result<Vec<Limit>> {
+pub async fn limits(ai: &str) -> Result<Vec<Limit>> {
+    let found = if ai == "codex" {
+        codex_limits().await?
+    } else {
+        claude_usage().await?
+    };
+    ensure!(!found.is_empty(), "no limits");
+    Ok(found)
+}
+/// Ask Claude Code how much is left. This sends no message and uses none of it.
+async fn claude_usage() -> Result<Vec<Limit>> {
+    timeout(Duration::from_secs(8), async {
+        let mut p = Process::launch(
+            "claude",
+            &[
+                "-p",
+                "--verbose",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--no-session-persistence",
+                "--strict-mcp-config",
+                "--settings",
+                r#"{"disableAllHooks":true}"#,
+            ],
+            &dirs::home_dir().unwrap(),
+        )?;
+        let request = json!({"subtype":"get_usage","skip_behaviors":true});
+        p.send(json!({"type":"control_request","request_id":"usage","request":request}))
+            .await?;
+        loop {
+            let m = p.read().await?;
+            if m["type"] == "control_response" {
+                return Ok(claude_windows(&m["response"]["response"]["rate_limits"]));
+            }
+        }
+    })
+    .await?
+}
+pub(crate) fn claude_windows(limits: &Value) -> Vec<Limit> {
+    [("five_hour", 300), ("seven_day", 10080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            let w = &limits[key];
+            let left = 100.0 - w["utilization"].as_f64()?;
+            let reset = w["resets_at"].as_str().and_then(crate::store::moment);
+            Some((
+                span(minutes),
+                left.round().clamp(0.0, 100.0) as i64,
+                reset.unwrap_or(0),
+            ))
+        })
+        .collect()
+}
+async fn codex_limits() -> Result<Vec<Limit>> {
     let r = codex_call("account/rateLimits/read", Value::Null).await?;
     Ok(["primary", "secondary"]
         .into_iter()
@@ -677,7 +747,7 @@ impl Turn {
         let mut turn = None;
         p.send(json!({"id":3,"method":"turn/start","params":{"threadId":id,"input":images::codex(prompt, images)}})).await?;
         let mut answer = String::new();
-        let mut edits = HashMap::<String, String>::new();
+        let mut edits = HashMap::<String, (String, Act)>::new();
         let mut denied = 0;
         loop {
             let m = tokio::select! {
@@ -700,16 +770,24 @@ impl Turn {
                         json!({"permissions":{},"scope":"turn"})
                     }
                     "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
-                        let mut action = if method == "item/fileChange/requestApproval" {
+                        let (mut action, mut act) = if method == "item/fileChange/requestApproval" {
                             v["itemId"]
                                 .as_str()
                                 .and_then(|i| edits.get(i))
                                 .cloned()
                                 .unwrap_or_default()
                         } else {
-                            v["command"].as_str().unwrap_or_default().to_owned()
+                            let command = v["command"].as_str().unwrap_or_default().to_owned();
+                            (command.clone(), Act::Command(command))
                         };
+                        // More than this one action.
+                        if !v["networkApprovalContext"].is_null()
+                            || !v["additionalPermissions"].is_null()
+                        {
+                            act = Act::Other
+                        }
                         if let Some(root) = v["grantRoot"].as_str() {
+                            act = Act::Other;
                             action = format!("本對話後續可寫入 {root}\n{action}")
                         }
                         let known = v["threadId"] == id
@@ -726,8 +804,9 @@ impl Turn {
                         if let Some(why) = v["reason"].as_str().filter(|w| !w.is_empty()) {
                             summary += &format!("，AI 的說明：{why}")
                         }
-                        let ok = known
-                            && self.ask(Request::action(&summary, &action)).await == Answer::Allow;
+                        let mut request = Request::action(&summary, &action);
+                        request.act = act;
+                        let ok = known && self.ask(request).await == Answer::Allow;
                         json!({"decision":if ok{"accept"}else{"decline"}})
                     }
                     "item/tool/requestUserInput" if v["threadId"] == id => {
@@ -764,7 +843,8 @@ impl Turn {
                 }
                 "item/started" if v["item"]["type"] == "fileChange" => {
                     if let Some(item) = v["item"]["id"].as_str() {
-                        edits.insert(item.into(), describe(&v["item"]["changes"]));
+                        let changes = &v["item"]["changes"];
+                        edits.insert(item.into(), (describe(changes), written(changes)));
                     }
                 }
                 "item/completed"

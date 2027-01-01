@@ -27,6 +27,7 @@ DeleGateAI：從 Telegram 使用這台電腦上的 Claude Code 與 Codex
   delegateai run                在前景執行，按 Ctrl+C 結束
   delegateai notify on|off      電腦跑完也通知 Telegram
   delegateai approvals on|off   電腦的授權也能在 Telegram 按
+  delegateai quiet 1h|30m|off   這段時間的訊息照收但不響
   delegateai logout             刪除 Token 並停止
   delegateai version            顯示版本";
 /// Trying again will not help, so systemd must not do that.
@@ -88,6 +89,13 @@ pub fn run(lock: File) -> i32 {
         ["logs", "-f"] => logs(true),
         ["notify", on @ ("on" | "off")] => notices(on == "on"),
         ["approvals", on @ ("on" | "off")] => approvals(on == "on"),
+        ["quiet", time] => match quiet_minutes(time) {
+            Some(minutes) => quiet(minutes),
+            None => {
+                eprintln!("✗ 請寫成 30m、1h 或 off，最長 24h");
+                return 2;
+            }
+        },
         ["logout"] => logout(&lock),
         ["version" | "--version" | "-V"] => {
             println!("DeleGateAI {}", env!("CARGO_PKG_VERSION"));
@@ -444,6 +452,9 @@ fn status(lock: &File) {
         "  在 Telegram 授權：{}",
         switch(notify::enabled() && notify::approvals(&service::inbox()))
     );
+    if let Some(label) = service::quiet_label() {
+        println!("  {label}");
+    }
 }
 fn start(lock: &File) -> Result<()> {
     ensure!(
@@ -519,6 +530,25 @@ fn notices(on: bool) -> Result<()> {
         notify::set_approvals(true, &inbox)?;
     }
     println!("✓ 完成通知已{}", switch(on));
+    Ok(())
+}
+pub(crate) fn quiet_minutes(text: &str) -> Option<i64> {
+    if text == "off" {
+        return Some(0);
+    }
+    let (number, unit) = text
+        .strip_suffix('h')
+        .map(|n| (n, 60))
+        .or(text.strip_suffix('m').map(|n| (n, 1)))?;
+    let minutes = number.parse::<i64>().ok()?.checked_mul(unit)?;
+    (1..=1440).contains(&minutes).then_some(minutes)
+}
+fn quiet(minutes: i64) -> Result<()> {
+    service::set_quiet(minutes)?;
+    println!(
+        "✓ {}",
+        service::quiet_label().unwrap_or("已恢復聲音".into())
+    );
     Ok(())
 }
 fn approvals(on: bool) -> Result<()> {

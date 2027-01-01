@@ -2,6 +2,7 @@
 mod agents;
 mod ai;
 mod ask;
+mod danger;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod hub;

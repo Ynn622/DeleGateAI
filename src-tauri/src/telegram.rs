@@ -183,8 +183,18 @@ pub struct Api {
     mock: Option<std::sync::Arc<dyn Fn(&str, Value) -> Result<Value> + Send + Sync>>,
     client: Client,
     base: String,
+    /// Holds the time until which messages make no sound. Empty means off.
+    pub quiet: std::path::PathBuf,
+}
+/// Until when messages make no sound, unless that is over.
+pub fn quiet(file: &std::path::Path) -> Option<i64> {
+    let until = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
+    (until > now()).then_some(until)
 }
 impl Api {
+    pub fn quiet(&self) -> Option<i64> {
+        quiet(&self.quiet)
+    }
     pub fn new(token: &str) -> Result<Self> {
         ensure!(secret(token), Told("Token 格式不符"));
         Ok(Self {
@@ -204,9 +214,13 @@ impl Api {
                 "{}/bot{token}",
                 option_env!("HUB_TEST_API").unwrap_or("https://api.telegram.org")
             ),
+            quiet: Default::default(),
         })
     }
-    pub async fn call(&self, method: &str, v: Value) -> Result<Value> {
+    pub async fn call(&self, method: &str, mut v: Value) -> Result<Value> {
+        if method.starts_with("send") && self.quiet().is_some() {
+            v["disable_notification"] = json!(true)
+        }
         #[cfg(test)]
         if let Some(f) = &self.mock {
             let r = f(method, v);
@@ -330,6 +344,9 @@ impl Api {
         ];
         if let Some(thread) = thread {
             fields.push(("message_thread_id", thread.to_string()))
+        }
+        if self.quiet().is_some() {
+            fields.push(("disable_notification", "true".into()))
         }
         #[cfg(test)]
         if self.mock.is_some() {
@@ -570,6 +587,7 @@ impl Api {
         Self {
             client: Client::new(),
             base,
+            quiet: Default::default(),
             mock: None,
         }
     }
@@ -578,6 +596,7 @@ impl Api {
         Self {
             client: Client::new(),
             base: String::new(),
+            quiet: Default::default(),
             mock: Some(std::sync::Arc::new(f)),
         }
     }

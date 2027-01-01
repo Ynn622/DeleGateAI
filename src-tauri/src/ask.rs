@@ -2,7 +2,7 @@
 //! They come from CLIs started by the hub, or from a `PermissionRequest` hook in a
 //! program on the computer. The hook leaves its payload in a folder and waits for a
 //! reply file. No reply means no decision, so the computer keeps asking as usual.
-use crate::store::Session;
+use crate::{danger, store::Session};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -40,9 +40,61 @@ pub struct Request {
     /// The exact action. Never shortened: what is approved must be what is shown.
     pub detail: String,
     pub choices: Vec<Choice>,
+    pub act: Act,
     input: Value,
 }
+/// What an ordinary action does. Everything else is asked about each time.
+#[derive(Clone, Debug, Default)]
+pub enum Act {
+    Command(String),
+    /// Files that are written, and whether any of them goes away.
+    Files(Vec<String>, bool),
+    Read(String),
+    #[default]
+    Other,
+}
+impl Act {
+    fn tool(name: &str, input: &Value) -> Self {
+        let field = |k: &str| input[k].as_str().unwrap_or_default().to_string();
+        let act = match name {
+            "Bash" => Self::Command(field("command")),
+            "apply_patch" => {
+                let text = field("command");
+                let (files, removed) = danger::patch(&text);
+                Self::Files(files.into_iter().map(String::from).collect(), removed)
+            }
+            "Write" | "Edit" | "MultiEdit" => Self::Files(vec![field("file_path")], false),
+            "NotebookEdit" => Self::Files(vec![field("notebook_path")], false),
+            "Read" => Self::Read(field("file_path")),
+            "Glob" | "Grep" => Self::Read(field("path")),
+            "WebFetch" | "WebSearch" => Self::Read(String::new()),
+            _ => Self::Other,
+        };
+        match &act {
+            Self::Command(text) if text.trim().is_empty() => Self::Other,
+            Self::Files(files, _) if files.is_empty() || files.iter().any(String::is_empty) => {
+                Self::Other
+            }
+            _ => act,
+        }
+    }
+}
 impl Request {
+    /// What to point out about this action, for a program that works in `cwd`.
+    pub fn danger(&self, cwd: &Path) -> Option<&'static str> {
+        match &self.act {
+            Act::Command(text) => danger::command(text),
+            Act::Files(files, removed) => {
+                danger::files(cwd, files.iter().map(String::as_str), *removed)
+            }
+            Act::Read(file) => danger::read(file),
+            Act::Other => None,
+        }
+    }
+    /// Whether a trusted conversation may do this without asking.
+    pub fn routine(&self, cwd: &Path) -> bool {
+        self.choices.is_empty() && !matches!(self.act, Act::Other) && self.danger(cwd).is_none()
+    }
     pub fn action(summary: &str, detail: &str) -> Self {
         Self {
             summary: summary.into(),
@@ -117,6 +169,7 @@ impl Request {
         };
         Self {
             input: input.clone(),
+            act: Act::tool(name, input),
             ..Self::action(&summary, &detail)
         }
     }

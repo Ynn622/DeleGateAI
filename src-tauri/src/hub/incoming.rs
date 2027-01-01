@@ -34,6 +34,9 @@ impl Hub {
         if key == REFRESH {
             return self.refresh(Some(ai), q).await;
         }
+        if let Some(id) = key.strip_prefix(DISTRUST) {
+            return self.distrust(Some(ai), q, id).await;
+        }
         if let Some(id) = key.strip_prefix(AGAIN).and_then(|id| id.parse().ok()) {
             return self.again(ai, q, id).await;
         }
@@ -182,6 +185,7 @@ impl Hub {
                 self.forced.insert(id);
             }
             Action::Reply(k, answer) => self.settle(&k, answer).await,
+            Action::Trust(k) => self.trust(&k).await,
             Action::Pick(k, step, n) => {
                 let Some(q) = self.questions.get_mut(&k) else {
                     return Ok(());
@@ -326,6 +330,9 @@ impl Hub {
         let q = &u["callback_query"];
         if q["data"] == REFRESH && owner(&q["from"], &q["message"]["chat"]) {
             return self.refresh(None, q).await;
+        }
+        if q["data"] == DISTRUST && owner(&q["from"], &q["message"]["chat"]) {
+            return self.distrust(None, q, "").await;
         }
         if !text.is_empty() && owner(&m["from"], &m["chat"]) {
             if text == "/status" {

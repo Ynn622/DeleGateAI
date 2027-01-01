@@ -35,6 +35,7 @@ delegateai setup
 | `delegateai setup` | 更換 Bot 或 AI 助理，不換 Bot 就不用重新配對 |
 | `delegateai notify on`、`off` | 電腦跑完也通知 Telegram |
 | `delegateai approvals on`、`off` | 電腦的授權也能在 Telegram 按 |
+| `delegateai quiet 1h`、`30m`、`off` | 這段時間的訊息照收但不響 |
 | `delegateai logout` | 停止並刪除 Token |
 
 - **更新**：再執行一次安裝指令，背景服務會自動重新啟動。
