@@ -1,0 +1,5 @@
+{
+  "name": "telegram-ai-hub",
+  "owner": { "name": "TelegramAIHub" },
+  "plugins": [{ "name": "telegram-ai-hub", "source": "./" }]
+}

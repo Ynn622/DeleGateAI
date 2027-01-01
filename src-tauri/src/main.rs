@@ -1,0 +1,470 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agents;
+mod ai;
+mod ask;
+mod hub;
+mod images;
+mod live;
+mod notify;
+mod rich;
+mod service;
+mod store;
+mod telegram;
+#[cfg(test)]
+mod tests;
+mod watch;
+
+use service::{Ui, View, Worker};
+use std::{
+    sync::{atomic::Ordering, Mutex},
+    time::Duration,
+};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    tray::TrayIconBuilder,
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_autostart::ManagerExt;
+use telegram::Agents;
+
+struct Desktop {
+    ui: Ui,
+    worker: Mutex<Option<Worker>>,
+}
+impl Desktop {
+    fn stop(&self) {
+        if let Some(worker) = self.worker.lock().unwrap().take() {
+            worker.stop()
+        }
+    }
+    fn connect(&self, token: String, replace: bool, selected: Option<Agents>) {
+        let mut slot = self.worker.lock().unwrap();
+        if let Some(worker) = slot.take() {
+            worker.stop()
+        }
+        *slot = Some(Worker::start(self.ui.clone(), token, replace, selected));
+    }
+    fn notify(&self, on: bool) -> Result<(), String> {
+        let failed = notify::toggle(on, &service::inbox(), self.ui.get().agents);
+        self.ui.notify(notify::enabled());
+        if !failed.is_empty() {
+            let text = format!("無法更新 {} 的 hook 設定，原檔未變更", failed.join("、"));
+            self.ui.status(&text);
+            return Err(text);
+        }
+        self.ui.status(if on {
+            // Turning notices off removed this folder.
+            let inbox = service::inbox();
+            if notify::approvals(&inbox) {
+                let _ = notify::set_approvals(true, &inbox);
+            }
+            "完成通知已開啟"
+        } else {
+            "完成通知已關閉"
+        });
+        // Belongs to the same switch, but the menu must not wait for it.
+        let ui = self.ui.clone();
+        let claude = on && ui.get().agents.claude;
+        std::thread::spawn(move || {
+            match live::sync(&service::claude_home(), &service::plugin(), claude) {
+                Ok(true) => ui.status("完成通知已開啟，請重新打開 Claude"),
+                Ok(false) => {}
+                Err(_) => ui.status("無法更新 Claude 外掛，請確認 claude 指令可用"),
+            }
+        });
+        Ok(())
+    }
+    fn restore(&self) {
+        match service::credential().ok().map(|e| e.get_password()) {
+            Some(Ok(t)) => self.connect(t, false, None),
+            Some(Err(keyring::Error::NoEntry)) => self.ui.update("new", "首次設定", 1, |_| {}),
+            _ => self
+                .ui
+                .update("error", "無法讀取系統憑證庫，請檢查權限", 3, |_| {}),
+        }
+    }
+}
+#[tauri::command]
+fn snapshot(state: tauri::State<Desktop>) -> View {
+    state.ui.get()
+}
+#[tauri::command(async)]
+fn connect(state: tauri::State<Desktop>, token: String, agents: Agents) -> Result<(), String> {
+    if !agents.valid() {
+        return Err("請至少勾選一個 AI。".into());
+    }
+    if state.ui.get().count > 0 {
+        return Err("請先等目前的任務完成。".into());
+    }
+    if !telegram::secret(&token) {
+        return Err("請只貼上 BotFather 提供的完整 Token。".into());
+    }
+    state.connect(token, true, Some(agents));
+    Ok(())
+}
+#[tauri::command(async)]
+fn set_agents(state: tauri::State<Desktop>, agents: Agents) -> Result<(), String> {
+    if !agents.valid() {
+        return Err("請至少勾選一個 AI。".into());
+    }
+    let view = state.ui.get();
+    if view.phase != "ready" || view.count > 0 {
+        return Err("請在連線完成、沒有執行中任務時儲存。".into());
+    }
+    if agents == view.agents {
+        state.ui.page(5);
+        return Ok(());
+    }
+    let token = service::credential()
+        .and_then(|e| Ok(e.get_password()?))
+        .map_err(|_| "無法讀取原有 Token，請檢查憑證庫。".to_string())?;
+    state.connect(token, false, Some(agents));
+    Ok(())
+}
+#[tauri::command]
+fn enable_notify(state: tauri::State<Desktop>) -> Result<(), String> {
+    state.notify(true)?;
+    state.ui.page(8);
+    Ok(())
+}
+#[tauri::command]
+fn approve(state: tauri::State<Desktop>, challenge: String, allow: bool) {
+    state.ui.approve(&challenge, allow)
+}
+#[tauri::command]
+fn telegram_link(state: tauri::State<Desktop>, father: bool) -> Result<(), String> {
+    let name = if father {
+        "BotFather".into()
+    } else {
+        state.ui.get().bot
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Bot 名稱無效".into());
+    }
+    open::that(format!("https://t.me/{name}")).map_err(|_| "無法開啟 Telegram".into())
+}
+#[tauri::command]
+fn dismiss(window: tauri::WebviewWindow) {
+    let _ = window.close();
+}
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("setup") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html".into()))
+        .title("DeleGateAI · 設定")
+        .inner_size(720., 526.)
+        // The click that brings the window forward also counts.
+        .accept_first_mouse(true)
+        .resizable(false)
+        .center()
+        .build();
+    if built.is_err() {
+        app.state::<Desktop>().ui.status("設定視窗無法開啟");
+        return;
+    }
+    // While the menu is still closing, macOS may leave a new window behind the others. Ask
+    // again a moment later, like a second click would.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = handle.get_webview_window("setup") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
+    });
+}
+fn request_page(app: &AppHandle, n: u8) {
+    let desktop = app.state::<Desktop>();
+    let phase = desktop.ui.get().phase;
+    desktop.ui.page(if phase == "confirm" { 4 } else { n });
+    show(app)
+}
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    let h = app.handle().clone();
+    let ui = Ui::default();
+    ui.notify(notify::enabled());
+    app.manage(Desktop {
+        ui: ui.clone(),
+        worker: Mutex::new(None),
+    });
+    let item = |id: &str, label: &str, enabled: bool| {
+        MenuItem::with_id(&h, id, label, enabled, None::<&str>)
+    };
+    let check = |id: &str, label: &str, enabled: bool, on: bool| {
+        CheckMenuItem::with_id(&h, id, label, enabled, on, None::<&str>)
+    };
+    let line = || PredefinedMenuItem::separator(&h);
+    let status = item("status", "正在啟動", false)?;
+    let count = item("count", "執行中 0", false)?;
+    let pause = check("pause", "暫停新任務", true, false)?;
+
+    let agents = Submenu::new(&h, "AI 助理", true)?;
+    let mut rows = vec![];
+    for ai in &ai::ALL {
+        let row = item(ai.id, &ai.state(false), false)?;
+        agents.append(&row)?;
+        rows.push((ai, row));
+    }
+    agents.append(&item("more", ai::MORE, false)?)?;
+    agents.append(&line()?)?;
+    agents.append(&item("agents", "選擇 AI 助理…", true)?)?;
+
+    let desktop_notice = check(
+        "notify",
+        "電腦跑完也通知 Telegram",
+        cfg!(unix),
+        notify::enabled(),
+    )?;
+    let approvals = check(
+        "approvals",
+        "電腦的授權也能在 Telegram 按",
+        cfg!(unix),
+        notify::approvals(&service::inbox()),
+    )?;
+    let notices = Submenu::with_items(&h, "通知與授權", true, &[&desktop_notice, &approvals])?;
+
+    let bot = Submenu::with_items(
+        &h,
+        "Bot 與連線",
+        true,
+        &[
+            &item("retry", "重新連線", true)?,
+            &item("pair", "顯示配對指令", true)?,
+            &item("token", "設定新 Bot Token…", true)?,
+            &line()?,
+            &item("guide", "建立 Bot 與配對教學…", true)?,
+        ],
+    )?;
+    let login = check(
+        "login",
+        "登入時自動啟動",
+        true,
+        h.autolaunch().is_enabled().unwrap_or(false),
+    )?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &count,
+            &pause,
+            &line()?,
+            &agents,
+            &notices,
+            &bot,
+            &line()?,
+            &login,
+            &item("quit", "結束 DeleGateAI", true)?,
+        ],
+    )?;
+    // macOS paints the one-colour icon to suit the menu bar. Others show it as it is.
+    let icon = tauri::image::Image::from_bytes(if cfg!(target_os = "macos") {
+        include_bytes!("../icons/tray.png").as_slice()
+    } else {
+        include_bytes!("../icons/icon.png").as_slice()
+    })?;
+    let pause_handler = pause.clone();
+    let notice_item = desktop_notice.clone();
+    TrayIconBuilder::new()
+        .icon_templated(icon)
+        .tooltip("DeleGateAI")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(move |app, event| {
+            let d = app.state::<Desktop>();
+            match event.id().as_ref() {
+                "guide" => request_page(app, 1),
+                "agents" => request_page(app, if d.ui.get().phase == "ready" { 7 } else { 6 }),
+                "token" => request_page(app, 6),
+                "pair" => {
+                    let v = d.ui.get();
+                    request_page(
+                        app,
+                        if v.phase == "pair" || v.phase == "confirm" {
+                            4
+                        } else if v.phase == "ready" {
+                            5
+                        } else {
+                            3
+                        },
+                    )
+                }
+                "retry" => {
+                    d.restore();
+                    if d.ui.get().phase == "new" {
+                        show(app)
+                    }
+                }
+                "pause" => {
+                    d.ui.paused.store(
+                        pause_handler.is_checked().unwrap_or(true),
+                        Ordering::Relaxed,
+                    );
+                }
+                "notify" => {
+                    let on = desktop_notice.is_checked().unwrap_or(false);
+                    let ok = d.notify(on).is_ok();
+                    let _ = desktop_notice.set_checked(d.ui.get().notify);
+                    if on && ok {
+                        request_page(app, 8)
+                    }
+                }
+                "approvals" => {
+                    let on = approvals.is_checked().unwrap_or(false);
+                    let inbox = service::inbox();
+                    // Uses the same hooks as the notices.
+                    let ok = (!on || d.ui.get().notify || d.notify(true).is_ok())
+                        && notify::set_approvals(on, &inbox).is_ok();
+                    d.ui.status(match (ok, on) {
+                        (false, _) => "無法更新 Telegram 授權設定",
+                        (_, true) => "電腦的授權會送到 Telegram",
+                        (_, false) => "授權只在電腦上詢問",
+                    });
+                    let _ = approvals.set_checked(notify::approvals(&inbox));
+                }
+                "login" => {
+                    let manager = app.autolaunch();
+                    let result = if login.is_checked().unwrap_or(false) {
+                        manager.enable()
+                    } else {
+                        manager.disable()
+                    };
+                    if result.is_err() {
+                        d.ui.status("無法更新登入項目，請檢查系統設定");
+                    }
+                    let _ = login.set_checked(manager.is_enabled().unwrap_or(false));
+                }
+                "quit" => {
+                    d.stop();
+                    app.exit(0)
+                }
+                _ => {}
+            }
+        })
+        .build(app)?;
+    let desktop = app.state::<Desktop>();
+    desktop.restore();
+    if desktop.ui.get().phase == "new" {
+        show(&h)
+    }
+    std::thread::spawn(move || {
+        let mut prev = (String::new(), 0, false, 0);
+        let mut shown = None;
+        loop {
+            let v = ui.get();
+            let paused = ui.paused.load(Ordering::Relaxed);
+            if prev.0 != v.status || prev.2 != paused {
+                let _ = status.set_text(if paused {
+                    "已暫停新任務"
+                } else {
+                    &v.status
+                });
+                let _ = pause.set_checked(paused);
+            }
+            if prev.3 != v.revision {
+                let _ = notice_item.set_checked(v.notify);
+            }
+            if shown != Some(v.agents) {
+                shown = Some(v.agents);
+                for (ai, row) in &rows {
+                    let _ = row.set_text(ai.state(v.agents.enabled(ai.id)));
+                }
+            }
+            if prev.1 != v.count {
+                let _ = count.set_text(format!("執行中 {}", v.count));
+            }
+            if prev.3 != v.revision && matches!(v.phase.as_str(), "pair" | "confirm" | "error") {
+                let handle = h.clone();
+                let _ = h.run_on_main_thread(move || show(&handle));
+            }
+            prev = (v.status, v.count, paused, v.revision);
+            std::thread::sleep(Duration::from_millis(600));
+        }
+    });
+    Ok(())
+}
+/// Whether a variable describes the Claude session that started this app. Our own tasks
+/// would take it for theirs.
+fn foreign(name: &str) -> bool {
+    name != "CLAUDE_CONFIG_DIR"
+        && (["CLAUDE", "MCP_"].iter().any(|p| name.starts_with(p))
+            || ["AI_AGENT", "ANTHROPIC_BASE_URL", "CODEX_CLI_PATH"].contains(&name))
+}
+fn main() {
+    if std::env::var_os("CLAUDECODE").is_some() {
+        for (name, _) in std::env::vars_os() {
+            if foreign(&name.to_string_lossy()) {
+                std::env::remove_var(name)
+            }
+        }
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::umask(0o077);
+    }
+    let home = dirs::home_dir().unwrap();
+    #[cfg(unix)]
+    {
+        let mut paths = vec![
+            "/opt/homebrew/bin".into(),
+            "/usr/local/bin".into(),
+            home.join(".local/bin"),
+        ];
+        paths.extend(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .filter(|p| p.is_absolute()),
+        );
+        if let Ok(path) = std::env::join_paths(paths) {
+            std::env::set_var("PATH", path)
+        }
+    }
+    let dir = service::home();
+    std::fs::create_dir_all(&dir).expect("data dir");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("hub.lock"))
+        .expect("single instance");
+    let application = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if app.try_state::<Desktop>().is_some() {
+                show(app)
+            }
+        }))
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            set_agents,
+            enable_notify,
+            connect,
+            approve,
+            telegram_link,
+            dismiss
+        ])
+        .setup(move |app| {
+            fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "請先退出舊版 DeleGateAI")?;
+            app.manage(lock);
+            setup(app)
+        })
+        .build(tauri::generate_context!())
+        .expect("DeleGateAI");
+    application.run(|app, event| match event {
+        tauri::RunEvent::ExitRequested {
+            api, code: None, ..
+        } => api.prevent_exit(),
+        // Opening the app again is the way back in when the tray icon is hidden.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => show(app),
+        tauri::RunEvent::Exit => app.state::<Desktop>().stop(),
+        _ => {}
+    })
+}

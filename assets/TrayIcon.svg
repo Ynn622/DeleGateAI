@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="152 156 750 750">
+<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><path d="M384 560H620V930L384 730Z"/></mask>
+<path d="M318 212H482.0A280.0 280.0 0 0 1 482.0 772H318Q292 772 292 746V238Q292 212 318 212ZM384 304V680H482.0A188.0 188.0 0 0 0 482.0 304Z" fill-rule="evenodd" mask="url(#m)"/>
+<path d="M430 350L574 404V838L430 716Z" stroke="#000" stroke-width="12" stroke-linejoin="round"/>
+</svg>

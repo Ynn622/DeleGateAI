@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin telegram-ai-hub
+if [[ "${1:-}" == "--ui" ]]; then
+  cargo run --release --locked --manifest-path src-tauri/Cargo.toml --example wizard
+fi

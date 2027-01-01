@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeleGateAI · 初次設定</title>
+<link rel="stylesheet" href="style.css">
+<script src="setup.js" defer></script>
+</head>
+<body>
+<aside>
+<img width="56" height="56" alt="" src="icon.png">
+<div class="brand">DeleGate<span>AI</span></div>
+<p id="number">1 / 6</p>
+<ol id="steps" aria-label="設定進度">
+<li><i></i>建立 Bot</li>
+<li><i></i>開啟話題</li>
+<li><i></i>選擇 AI 助理</li>
+<li><i></i>驗證 Token</li>
+<li><i></i>配對帳號</li>
+<li><i></i>完成</li>
+</ol>
+</aside>
+<section>
+<main>
+<h1 id="title">正在準備設定…</h1>
+<div id="body"></div>
+<div id="agents" hidden role="group" aria-label="啟用的 AI">
+<label><input type="checkbox" id="codex" checked><span>Codex<small>使用 Codex CLI</small></span></label>
+<label><input type="checkbox" id="claude" checked><span>Claude Code<small>使用 Claude Code CLI</small></span></label>
+<small class="soon">更多 AI（規劃中）</small>
+</div>
+<form id="form" hidden>
+<label for="token">Bot Token</label>
+<input type="password" placeholder="貼上 BotFather 給你的完整 Token" autocomplete="off" id="token" spellcheck="false">
+</form>
+<code hidden id="code"></code>
+<button class="link" id="link" hidden></button>
+<p id="note" role="status"></p>
+</main>
+<footer><button id="back">稍後設定</button><button id="next" class="primary">下一步</button></footer>
+</section>
+</body>
+</html>
