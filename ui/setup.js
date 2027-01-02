@@ -18,6 +18,23 @@ function explain(title, lines) {
     $('body').append(div)
   })
 }
+async function pairing(link) {
+  const rows=await invoke('pairing_qr')
+  if(!rows||page!==4||view.link!==link)return
+  const draw=(name,parent,values)=>{
+    const el=document.createElementNS('http://www.w3.org/2000/svg',name)
+    for(const key in values)el.setAttribute(key,values[key])
+    parent.append(el)
+    return el
+  }
+  // Black on white in dark mode too, which every camera can read.
+  $('qr').replaceChildren()
+  const svg=draw('svg',$('qr'),{viewBox:`0 0 ${rows.length} ${rows.length}`,role:'img','aria-label':'配對用的 QR code','shape-rendering':'crispEdges'})
+  draw('rect',svg,{width:'100%',height:'100%',fill:'#fff'})
+  const dots=rows.flatMap((row,y)=>[...row].map((c,x)=>c==='1'?`M${x} ${y}h1v1h-1z`:''))
+  draw('path',svg,{d:dots.join(''),fill:'#000'})
+  $('qr').hidden=false
+}
 function choices(){return {codex:$('codex').checked,claude:$('claude').checked}}
 function names(){return [view.agents?.codex?'Codex':'',view.agents?.claude?'Claude':''].filter(Boolean).join('、')}
 function render(n) {
@@ -41,6 +58,7 @@ function render(n) {
   $('token').disabled=checking
   $('code').hidden=page!==4
   $('code').textContent=''
+  $('qr').hidden=true
   $('link').hidden=page===3||page>=6||confirm
   $('link').textContent=page<=2?'開啟 @BotFather ↗':'開啟我的 Bot ↗'
   $('back').hidden=page===8&&view.notify
@@ -83,9 +101,10 @@ function render(n) {
     $('code').textContent='ID '+view.owner+' · '+view.user
     note('請核對身分，兩分鐘內有效。核准後可使用 '+names()+'。')
   }else if(page===4){
-    explain('配對你的 Telegram 帳號',['複製下方整行指令，五分鐘內傳給 @'+view.bot+'。','回到電腦，核對帳號與 Telegram ID。'])
+    explain('配對你的 Telegram 帳號',['用手機掃描 QR code，或按「開啟我的 Bot」。','在 Telegram 按「開始」。','回到電腦，核對帳號與 Telegram ID。'])
     $('code').textContent=view.code
-    note('只送 /start 會收到操作提示。送出整行後，Telegram 會回覆「已收到配對請求」。請勿分享配對碼。')
+    note('五分鐘內有效，請勿分享。沒看到「開始」就複製上方指令傳給 Bot。')
+    pairing(view.link).catch(()=>{})
   }else{
     explain('已連上 @'+view.bot,['已啟用 '+names()+'。請進入對應話題，傳送 /status。','輸入 /new 開新對話，或用 /history 接續之前的工作。',
       ...(view.notify?['電腦跑完也會通知 Telegram。'+(view.agents?.codex?'Codex 需先信任 hook，請按「完成通知步驟」。':'')]:[])])

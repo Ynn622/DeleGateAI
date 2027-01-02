@@ -192,6 +192,30 @@ fn size() -> (usize, usize) {
     }
 }
 
+/// A picture of a link for the camera of a phone, if the window has room for it.
+pub fn qr(link: &str) -> Option<String> {
+    let rows = crate::qr::rows(link)?;
+    if !interactive() || size().0 <= rows.len() {
+        return None;
+    }
+    // Always black on white, whatever the theme, and two rows in one line.
+    let line = |two: &[String]| {
+        let below = two.get(1).map_or("", String::as_str);
+        let below = below.chars().chain(std::iter::repeat('0'));
+        let text: String = two[0]
+            .chars()
+            .zip(below)
+            .map(|both| match both {
+                ('1', '1') => '█',
+                ('1', _) => '▀',
+                (_, '1') => '▄',
+                _ => ' ',
+            })
+            .collect();
+        format!("\x1b[38;5;16;48;5;231m{text}\x1b[0m")
+    };
+    Some(rows.chunks(2).map(line).collect::<Vec<_>>().join("\n"))
+}
 /// How many rows of the window a question and its answer take.
 pub fn rows(question: &str, answer: &str) -> usize {
     (width(question) + width(answer)).max(1).div_ceil(size().0)
@@ -235,7 +259,8 @@ fn lines(head: &[String], rows: &[&Row], at: usize, hint: &str) -> (Vec<Line>, u
         if !row.value.is_empty() {
             let tone = match row.value.as_str() {
                 "開啟" => GREEN,
-                "關閉" => DIM,
+                "關閉" | "已是最新" => DIM,
+                new if new.starts_with("有新版") => YELLOW,
                 _ => "",
             };
             line.push((tone, row.value.clone()));

@@ -19,6 +19,7 @@ use std::{
 
 mod menu;
 mod screen;
+mod update;
 
 const HELP: &str = "\
 DeleGateAI：從 Telegram 使用這台電腦上的 Claude Code 與 Codex
@@ -33,6 +34,7 @@ DeleGateAI：從 Telegram 使用這台電腦上的 Claude Code 與 Codex
   delegateai notify on|off      電腦跑完也通知 Telegram
   delegateai approvals on|off   電腦的授權也能在 Telegram 按
   delegateai quiet 1h|30m|off   這段時間的訊息照收但不響
+  delegateai update             更新到最新版
   delegateai logout             刪除 Token 並停止
   delegateai version            顯示版本";
 /// Trying again will not help, so systemd must not do that.
@@ -101,6 +103,7 @@ pub fn run(lock: File) -> i32 {
                 return 2;
             }
         },
+        ["update"] => update::run(&lock).map(|_| ()),
         ["logout"] => logout(&lock),
         ["version" | "--version" | "-V"] => {
             println!("DeleGateAI {}", env!("CARGO_PKG_VERSION"));
@@ -324,11 +327,20 @@ fn connect(token: String, replace: bool, agents: Agents) -> Result<View> {
         match v.phase.as_str() {
             "pair" => {
                 tell("\n▎配對手機");
-                tell(&format!(
-                    "5 分鐘內，把下面這一行傳給 https://t.me/{}",
-                    v.bot
-                ));
-                println!("\n  {}\n", paint(ACCENT, &v.code));
+                let (link, qr) = (&v.link, screen::qr(&v.link));
+                // The code comes last, since it nearly fills a small window.
+                if qr.is_some() {
+                    println!(
+                        "用手機掃描下面的 QR code，打開 Telegram 後按「開始」，5 分鐘內有效。"
+                    );
+                    tell(&format!("不能掃描時，開啟 {link}"));
+                } else {
+                    tell(&format!("5 分鐘內，開啟 {link} 後按「開始」。"));
+                }
+                println!("或把這一行傳給 @{}：{}\n", v.bot, paint(ACCENT, &v.code));
+                if let Some(qr) = qr {
+                    println!("{qr}");
+                }
             }
             "confirm" => {
                 let ok = yes(

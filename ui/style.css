@@ -44,3 +44,7 @@ code:not([hidden]){display:block;margin-top:12px;font:14px/1.6 ui-monospace,mono
 #agents small{font-size:12px;letter-spacing:0}
 
 .soon{margin:8px 0 -8px;opacity:.8}
+
+#qr:not([hidden]){float:right;width:168px;margin:0 0 12px 18px}
+#qr svg{display:block;border:1px solid var(--line);border-radius:8px}
+#code{clear:right}

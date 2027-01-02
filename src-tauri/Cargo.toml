@@ -41,6 +41,7 @@ base64 = "0.22"
 dirs = "6"
 fs2 = "0.4"
 libc = "0.2"
+qrcodegen = "1.8"
 open = { version="5", optional=true }
 [target.'cfg(target_os="macos")'.dependencies]
 keyring = {version="3", optional=true, features=["apple-native"]}

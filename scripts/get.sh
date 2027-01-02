@@ -17,7 +17,7 @@ main() {
     bin=$HOME/.local/bin
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    echo "正在下載 $name…"
+    echo "正在下載 ${name}…"
     curl -fsSL "$from/$name" -o "$tmp/$name" || fail "下載失敗。"
     curl -fsSL "$from/$name.sha256" -o "$tmp/$name.sha256" || fail "下載失敗。"
     (cd "$tmp" && sha256sum -c "$name.sha256" >/dev/null 2>&1) || fail "檔案驗證不符，沒有安裝。"
@@ -36,7 +36,7 @@ main() {
     esac
     if systemctl --user is-active delegateai >/dev/null 2>&1; then
         "$run" start
-    else
+    elif [ -z "${DELEGATEAI_UPDATE:-}" ]; then
         echo "接著執行：$run"
     fi
 }

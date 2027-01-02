@@ -1,11 +1,18 @@
 //! Offline smoke test using the release frontend and a real platform webview.
+#[path = "../src/qr.rs"]
+mod qr;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
+const LINK: &str = "https://t.me/demo_bot?start=0123456789abcdef0123456789abcdef";
 static STAGE: AtomicU8 = AtomicU8::new(1);
 #[tauri::command]
 fn snapshot() -> Value {
     let n = STAGE.load(Ordering::SeqCst);
-    json!({"agents":{"codex":true,"claude":n==1||n>=7},"revision":n,"notify":n>=7,"status":if n==3{"Telegram 不接受此 Token"}else{"正在驗證"},"phase":match n{2=>"checking",3=>"error",4=>"pair",5=>"confirm",6..=8=>"ready",_=>"new"},"page":match n{2|3=>3,4|5=>4,6|8=>5,7=>8,_=>1},"bot":"demo_bot","code":"/start abc","user":"test","owner":"555","challenge":"challenge"})
+    json!({"agents":{"codex":true,"claude":n==1||n>=7},"revision":n,"notify":n>=7,"status":if n==3{"Telegram 不接受此 Token"}else{"正在驗證"},"phase":match n{2=>"checking",3=>"error",4=>"pair",5=>"confirm",6..=8=>"ready",_=>"new"},"page":match n{2|3=>3,4|5=>4,6|8=>5,7=>8,_=>1},"bot":"demo_bot","code":"/start 0123456789abcdef0123456789abcdef","link":LINK,"user":"test","owner":"555","challenge":"challenge"})
+}
+#[tauri::command]
+fn pairing_qr() -> Option<Vec<String>> {
+    qr::rows(LINK)
 }
 #[tauri::command]
 fn connect(token: String, agents: Value) {
@@ -79,7 +86,7 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(25));
         std::process::exit(3)
     });
-    tauri::Builder::default().invoke_handler(tauri::generate_handler![snapshot,connect,approve,enable_notify,observed])
+    tauri::Builder::default().invoke_handler(tauri::generate_handler![snapshot,pairing_qr,connect,approve,enable_notify,observed])
  .setup(|app|{
  #[cfg(target_os="macos")]app.set_activation_policy(tauri::ActivationPolicy::Accessory);
  // WebKitGTK gives a hidden window no size, so nothing would fit in it.
@@ -102,6 +109,7 @@ fn main() {
  }else if(seen)return fail('token cleared while checking');
  if(document.getElementById('title').textContent.includes('配對你的')&&!retried)return fail('retry skipped');
  const step=document.getElementById('title').textContent;
+ if(step.includes('配對你的')&&!document.querySelector('#qr:not([hidden]) path'))return;
  if(!step||step===last||step.includes('正在準備'))return;
  last=step;
  await window.__TAURI__.core.invoke('observed',{step,overflow:Math.max(document.body.scrollHeight-innerHeight,document.body.scrollWidth-innerWidth)});

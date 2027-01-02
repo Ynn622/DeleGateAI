@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/Ynn622/DeleGateAI/main/scripts/get.
 delegateai
 ```
 
-第一次會依序請你選擇 AI 助理、貼上 Bot Token、把一行配對指令傳給 Bot，再回終端機確認帳號。建立 Bot 的畫面見 [安裝說明的步驟 ① ②](INSTALL.md#2-連接-telegram)。
+第一次會依序請你選擇 AI 助理、貼上 Bot Token，接著用手機掃描終端機裡的 QR code 並按「開始」，再回終端機確認帳號。視窗太窄放不下 QR code 時，會改成顯示連結。建立 Bot 的畫面見 [安裝說明的步驟 ① ②](INSTALL.md#2-連接-telegram)。
 
 最後它會問要不要在背景執行。如果顯示「登出後會停止」，照畫面執行那行 `sudo loginctl enable-linger …`，開機時才會自動啟動。
 
@@ -36,6 +36,7 @@ DeleGateAI
   Bot 與連線        ›
   開機時自動啟動    開啟
   查看紀錄
+  更新              已是最新
   停止 DeleGateAI
 ```
 
@@ -53,9 +54,10 @@ DeleGateAI
 | `delegateai notify on`、`off` | 電腦跑完也通知 Telegram |
 | `delegateai approvals on`、`off` | 電腦的授權也能在 Telegram 按 |
 | `delegateai quiet 1h`、`30m`、`off` | 這段時間的訊息照收但不響 |
+| `delegateai update` | 更新到最新版 |
 | `delegateai logout` | 停止並刪除 Token |
 
-- **更新**：再執行一次安裝指令，背景服務會自動重新啟動。
+- **更新**：在選單選「更新」，或執行 `delegateai update`，背景服務會自動重新啟動。0.14.0 以前的版本沒有這項，請再執行一次安裝指令。打開選單時會向 GitHub 查詢最新版本號。
 - **移除**：先執行 `delegateai logout`，再刪除 `~/.local/bin/delegateai`。
 
 ## 和一般版本的差別

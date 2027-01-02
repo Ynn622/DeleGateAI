@@ -142,6 +142,8 @@ flowchart TD
 | src/pictures.rs | 讓 macOS 27 顯示選單項目的圖示 |
 | src/terminal.rs | 終端機設定、管理指令與 systemd 服務（功能 `terminal`，不含 Tauri） |
 | src/terminal/menu.rs、screen.rs | 終端機選單，以及方向鍵與畫面更新 |
+| src/terminal/update.rs | 終端機版的更新，執行編譯時一起放入的 scripts/get.sh |
+| src/release.rs、qr.rs | 向 GitHub 查最新版本號；配對連結的 QR code |
 | src/ai.rs | 支援的 AI 名單 |
 | src/service.rs | 配對、系統憑證庫、重連與背景執行 |
 | src/telegram.rs、rich.rs | Telegram Bot API、身分與話題檢查、訊息格式 |

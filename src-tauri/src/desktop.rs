@@ -1,6 +1,6 @@
 //! The menu bar icon and the setup window.
 use crate::{
-    ai, live, notify,
+    ai, live, notify, qr, release,
     service::{self, Ui, View, Worker},
     telegram::{self, Agents},
 };
@@ -156,7 +156,18 @@ fn telegram_link(state: tauri::State<Desktop>, father: bool) -> Result<(), Strin
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err("Bot 名稱無效".into());
     }
-    open::that(format!("https://t.me/{name}")).map_err(|_| "無法開啟 Telegram".into())
+    let link = state.ui.get().link;
+    let link = if father || link.is_empty() {
+        format!("https://t.me/{name}")
+    } else {
+        link
+    };
+    open::that(link).map_err(|_| "無法開啟 Telegram".into())
+}
+#[tauri::command]
+fn pairing_qr(state: tauri::State<Desktop>) -> Option<Vec<String>> {
+    let link = state.ui.get().link;
+    (!link.is_empty()).then(|| qr::rows(&link))?
 }
 #[tauri::command]
 fn dismiss(window: tauri::WebviewWindow) {
@@ -199,6 +210,54 @@ fn request_page(app: &AppHandle, n: u8) {
     let phase = desktop.ui.get().phase;
     desktop.ui.page(if phase == "confirm" { 4 } else { n });
     show(app)
+}
+/// Homebrew has to replace what it installed. Others download the new version.
+fn update(app: &AppHandle) {
+    const COMMAND: &str = "brew update && brew upgrade delegateai";
+    let brewed = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("/Cellar/"));
+    if !brewed {
+        if open::that(release::LATEST).is_err() {
+            app.state::<Desktop>().ui.status("無法開啟下載頁面")
+        }
+        return;
+    }
+    let handle = app.clone();
+    app.dialog()
+        .message(format!(
+            "請在終端機執行：\n\n{COMMAND}\n\n完成後結束 DeleGateAI，再重新打開。"
+        ))
+        .title("更新 DeleGateAI")
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "複製指令".into(),
+            "取消".into(),
+        ))
+        .show(move |copy| {
+            if copy && !copied(COMMAND) {
+                handle.state::<Desktop>().ui.status("無法複製更新指令")
+            }
+        })
+}
+fn copied(text: &str) -> bool {
+    use std::{io::Write, process};
+    let program = process::Command::new("pbcopy")
+        .stdin(process::Stdio::piped())
+        .spawn();
+    program.is_ok_and(|mut p| {
+        let given = p.stdin.take().map(|mut i| i.write_all(text.as_bytes()));
+        matches!(given, Some(Ok(()))) && p.wait().is_ok_and(|s| s.success())
+    })
+}
+/// Looks once a day, and sooner while there is no network.
+fn watch_releases(row: MenuItem<tauri::Wry>) {
+    std::thread::spawn(move || loop {
+        let found = release::newest();
+        let hours = if found.is_some() { 24 } else { 1 };
+        if let Some(version) = found.filter(|v| release::newer(v)) {
+            let _ = row.set_text(format!("更新到 {version}…（目前 {}）", release::VERSION));
+            let _ = row.set_enabled(true);
+        }
+        std::thread::sleep(Duration::from_secs(hours * 3600));
+    });
 }
 /// Homebrew removes the folder of the old version on an upgrade, and the login item
 /// would point nowhere. Its `opt` link always leads to the installed version.
@@ -303,6 +362,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         true,
         h.autolaunch().is_enabled().unwrap_or(false),
     )?;
+    let version = item("version", &format!("版本 {}", release::VERSION), false)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -318,11 +378,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &line()?,
             &login,
             &line()?,
-            &item(
-                "version",
-                concat!("版本 ", env!("CARGO_PKG_VERSION")),
-                false,
-            )?,
+            &version,
             &item("quit", "結束 DeleGateAI", true)?,
         ],
     )?;
@@ -428,6 +484,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let _ = login.set_checked(manager.is_enabled().unwrap_or(false));
                 }
+                "version" => update(app),
                 "quit" => {
                     d.stop();
                     app.exit(0)
@@ -436,6 +493,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build(app)?;
+    watch_releases(version);
     let desktop = app.state::<Desktop>();
     desktop.restore();
     if desktop.ui.get().phase == "new" {
@@ -517,6 +575,7 @@ pub fn run(lock: std::fs::File) {
             connect,
             approve,
             telegram_link,
+            pairing_qr,
             dismiss
         ])
         .setup(move |app| {

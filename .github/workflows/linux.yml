@@ -41,6 +41,7 @@ jobs:
         run: |
           DELEGATEAI_FROM="file://$PWD/dist" sh scripts/get.sh
           ~/.local/bin/delegateai status
+          DELEGATEAI_FROM="file://$PWD/dist" ~/.local/bin/delegateai update
       - uses: actions/upload-artifact@v4
         with:
           name: terminal-${{ matrix.os }}

@@ -1,14 +1,18 @@
 //! What `delegateai` shows by itself: the same choices as the menu bar of the desktop version.
 use super::{
     screen::{pick, Picked, Row},
+    update::News,
     *,
 };
+use crate::release::VERSION;
+use std::os::unix::process::CommandExt;
 
 const HINT: &str = "↑↓ 選擇　Enter 確定　Esc 離開";
 const INNER: &str = "↑↓ 選擇　Enter 確定　Esc 返回";
 
 #[derive(Clone, Copy)]
 enum Do {
+    Update,
     Quiet,
     Agents,
     Notices,
@@ -35,13 +39,14 @@ impl Service {
         }
     }
 }
-fn title() -> String {
-    format!("▎DeleGateAI {}", env!("CARGO_PKG_VERSION"))
-}
-fn home(lock: &File, service: &Service) -> (Vec<String>, Vec<(Do, Row)>) {
+fn home(lock: &File, service: &Service, news: &News) -> (Vec<String>, Vec<(Do, Row)>) {
     let state = State::load();
     let on = is_running(lock);
-    let mut head = vec![title()];
+    let (new, mut title) = (news.text(), format!("▎DeleGateAI {VERSION}"));
+    if new.starts_with("有新版") {
+        title += &format!("　{new}");
+    }
+    let mut head = vec![title];
     if on {
         head.push(format!("● {}　執行中 {}", state.status, state.count));
     } else {
@@ -66,6 +71,9 @@ fn home(lock: &File, service: &Service) -> (Vec<String>, Vec<(Do, Row)>) {
         rows.push((Do::Boot, boot));
     }
     rows.push((Do::Logs, Row::new("查看紀錄")));
+    if news.possible() {
+        rows.push((Do::Update, Row::new("更新").value(new)));
+    }
     rows.push(match (on, service.there) {
         (true, _) => (Do::Stop, Row::new("停止 DeleGateAI")),
         (_, true) => (Do::Start, Row::new("啟動 DeleGateAI")),
@@ -84,9 +92,9 @@ fn told(result: Result<()>) {
 /// The result is the exit code.
 pub fn run(lock: &File) -> Result<i32> {
     let mut at = 0;
-    let mut service = Service::get();
+    let (mut service, news) = (Service::get(), News::ask());
     loop {
-        let picked = pick(&mut at, HINT, || home(lock, &service))?;
+        let picked = pick(&mut at, HINT, || home(lock, &service, &news))?;
         let Picked::Row(action) = picked else {
             return Ok(0);
         };
@@ -106,6 +114,17 @@ pub fn run(lock: &File) -> Result<i32> {
             }
             Do::Logs => {
                 told(logs(false, 20));
+                true
+            }
+            Do::Update => {
+                match update::run(lock) {
+                    // The menu of the new version goes on.
+                    Ok(Some(program)) => {
+                        println!();
+                        return Err(Command::new(program).exec().into());
+                    }
+                    done => told(done.map(|_| ())),
+                }
                 true
             }
             Do::Stop => {

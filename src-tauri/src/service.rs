@@ -27,6 +27,8 @@ pub struct View {
     pub status: String,
     pub bot: String,
     pub code: String,
+    /// Opens the Bot, where one tap sends the code.
+    pub link: String,
     pub user: String,
     pub owner: String,
     pub challenge: String,
@@ -228,8 +230,12 @@ pub(crate) async fn pair(
     ui.view.lock().unwrap().agents = b.agents;
     let pairing = b.owner == 0;
     if pairing {
-        let code = format!("/start {}", Uuid::new_v4().simple());
-        ui.update("pair", "等待配對", 4, |v| v.code = code.clone());
+        let secret = Uuid::new_v4().simple();
+        let code = format!("/start {secret}");
+        ui.update("pair", "等待配對", 4, |v| {
+            v.code = code.clone();
+            v.link = format!("https://t.me/{}?start={secret}", v.bot);
+        });
         let deadline = now() + 300;
         let mut offset = 0;
         'pair: loop {
