@@ -37,7 +37,7 @@ main() {
     if systemctl --user is-active delegateai >/dev/null 2>&1; then
         "$run" start
     else
-        echo "接著執行：$run setup"
+        echo "接著執行：$run"
     fi
 }
 fail() {

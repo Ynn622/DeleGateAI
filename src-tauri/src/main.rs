@@ -9,6 +9,8 @@ mod hub;
 mod images;
 mod live;
 mod notify;
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+mod pictures;
 mod rich;
 mod service;
 mod store;

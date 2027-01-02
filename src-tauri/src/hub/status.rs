@@ -213,11 +213,9 @@ impl Hub {
         Ok((out, v[0].as_i64()))
     }
     pub(crate) fn state_lines(&self) -> Vec<(bool, String)> {
-        let state = match (self.paused(), self.running.len()) {
-            (true, 0) => "⏸ 已暫停新任務".to_string(),
-            (true, n) => format!("⏸ 已暫停新任務 · {n} 個任務執行中"),
-            (_, 0) => "🟢 已連線 · 閒置中".to_string(),
-            (_, n) => format!("🟢 已連線 · {n} 個任務執行中"),
+        let state = match self.running.len() {
+            0 => "🟢 已連線 · 閒置中".to_string(),
+            n => format!("🟢 已連線 · {n} 個任務執行中"),
         };
         let mut out = vec![(false, state)];
         if !self.trusted.is_empty() {
@@ -226,7 +224,7 @@ impl Hub {
         }
         if let Some(until) = self.api.quiet() {
             if let Ok(at) = self.db.clock(until) {
-                out.push((false, format!("🔕 安靜到 {at}")))
+                out.push((false, format!("🔕 靜音到 {at}")))
             }
         }
         for p in self.saved("health").as_array().into_iter().flatten() {

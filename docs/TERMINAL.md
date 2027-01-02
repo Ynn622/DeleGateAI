@@ -15,16 +15,33 @@ curl -fsSL https://raw.githubusercontent.com/Ynn622/DeleGateAI/main/scripts/get.
 ```
 
 ```bash
-delegateai setup
+delegateai
 ```
 
-`setup` 會依序請你選擇 AI 助理、貼上 Bot Token、把一行配對指令傳給 Bot，再回終端機確認帳號。建立 Bot 的畫面見 [安裝說明的步驟 ① ②](INSTALL.md#2-連接-telegram)。
+第一次會依序請你選擇 AI 助理、貼上 Bot Token、把一行配對指令傳給 Bot，再回終端機確認帳號。建立 Bot 的畫面見 [安裝說明的步驟 ① ②](INSTALL.md#2-連接-telegram)。
 
 最後它會問要不要在背景執行。如果顯示「登出後會停止」，照畫面執行那行 `sudo loginctl enable-linger …`，開機時才會自動啟動。
 
+## 選單
+
+設定好之後，同樣輸入 `delegateai` 就會開啟選單，用 ↑↓ 選擇、Enter 確定、Esc 返回或離開。離開選單不會停止背景執行的 DeleGateAI。
+
+```text
+DeleGateAI
+● 已連線 @my_bot　執行中 0
+
+❯ 靜音通知          關閉  ›
+  AI 助理           Codex、Claude  ›
+  通知與授權        開啟  ›
+  Bot 與連線        ›
+  開機時自動啟動    開啟
+  查看紀錄
+  停止 DeleGateAI
+```
+
 ## 終端機指令
 
-在主機的終端機執行。Telegram 裡的 `/new` 等指令見 [README](../README.md#telegram-指令)。
+也可以直接用指令，適合寫在腳本裡。Telegram 裡的 `/new` 等指令見 [README](../README.md#telegram-指令)。
 
 | 終端機指令 | 作用 |
 | --- | --- |

@@ -11,7 +11,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicI64, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -39,7 +39,8 @@ type Confirm = Option<(String, oneshot::Sender<bool>)>;
 #[derive(Clone, Default)]
 pub struct Ui {
     pub view: Arc<Mutex<View>>,
-    pub paused: Arc<AtomicBool>,
+    /// When a pause ended. What was sent before that only runs if the user says so.
+    resumed: Arc<AtomicI64>,
     confirm: Arc<Mutex<Confirm>>,
 }
 impl Ui {
@@ -87,7 +88,13 @@ impl Ui {
     }
     pub fn clear(&self) {
         self.confirm.lock().unwrap().take();
-        self.paused.store(false, Ordering::Relaxed);
+    }
+    pub fn resumed(&self) -> i64 {
+        self.resumed.load(Ordering::Relaxed)
+    }
+    #[cfg(any(feature = "desktop", test))]
+    pub fn resume(&self) {
+        self.resumed.store(now(), Ordering::Relaxed)
     }
     async fn verify_owner(&self, user: &Value) -> Option<bool> {
         let (tx, rx) = oneshot::channel();
@@ -182,10 +189,10 @@ pub fn set_quiet(minutes: i64) -> Result<()> {
     let until = if minutes > 0 { now() + minutes * 60 } else { 0 };
     Ok(fs::write(quiet_file(), until.to_string())?)
 }
-/// What the menu says about it, such as 安靜到 15:30.
-pub fn quiet_label() -> Option<String> {
+/// When that ends, such as 15:30.
+pub fn quiet_until() -> Option<String> {
     let until = crate::telegram::quiet(&quiet_file())?;
-    Some(format!("安靜到 {}", crate::store::time_of_day(until)?))
+    crate::store::time_of_day(until)
 }
 pub fn account(m: &Value, command: &str) -> bool {
     m["chat"]["type"] == "private"

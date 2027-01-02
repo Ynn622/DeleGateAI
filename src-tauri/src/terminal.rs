@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
+use screen::{interactive, pick, Picked, Raw, Row};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -16,9 +17,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod menu;
+mod screen;
+
 const HELP: &str = "\
 DeleGateAI：從 Telegram 使用這台電腦上的 Claude Code 與 Codex
 
+  delegateai                    開啟選單，還沒設定時會先帶你設定
   delegateai setup              連接 Telegram，也用來更換 Bot 或 AI 助理
   delegateai status             查看連線狀態
   delegateai start              在背景執行，開機時自動啟動
@@ -77,7 +82,7 @@ pub fn run(lock: File) -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
-        ["setup"] => setup(&lock),
+        ["setup"] => setup(&lock, Change::All),
         ["run"] => return serve(&lock),
         ["status"] => {
             status(&lock);
@@ -85,8 +90,8 @@ pub fn run(lock: File) -> i32 {
         }
         ["start"] => start(&lock),
         ["stop"] => stop(&lock),
-        ["logs"] => logs(false),
-        ["logs", "-f"] => logs(true),
+        ["logs"] => logs(false, 100),
+        ["logs", "-f"] => logs(true, 100),
         ["notify", on @ ("on" | "off")] => notices(on == "on"),
         ["approvals", on @ ("on" | "off")] => approvals(on == "on"),
         ["quiet", time] => match quiet_minutes(time) {
@@ -105,6 +110,11 @@ pub fn run(lock: File) -> i32 {
             println!("{HELP}");
             Ok(())
         }
+        [] if interactive() => match first(&lock) {
+            Ok(0) => Ok(()),
+            Ok(code) => return code,
+            Err(e) => Err(e),
+        },
         [] => {
             println!("{HELP}");
             if matches!(service::token(), Ok(None)) {
@@ -125,6 +135,15 @@ pub fn run(lock: File) -> i32 {
         }
     }
 }
+/// `delegateai` by itself: the setup once, and the menu from then on.
+fn first(lock: &File) -> Result<i32> {
+    if service::token()?.is_none() {
+        println!("DeleGateAI 設定\n");
+        setup(lock, Change::All)?;
+        println!();
+    }
+    menu::run(lock)
+}
 
 // Questions
 
@@ -137,7 +156,23 @@ fn answer() -> Result<String> {
     ensure!(std::io::stdin().lock().read_line(&mut line)? > 0, "已取消");
     Ok(line.trim().to_string())
 }
+/// Returns the number of the chosen text.
+fn choice(question: &str, texts: &[&str], at: usize) -> Result<usize> {
+    let hint = "↑↓ 選擇　Enter 確定　Esc 取消";
+    let picked = pick(&mut at.clone(), hint, || {
+        let rows = texts.iter().enumerate().map(|(n, t)| (n, Row::new(*t)));
+        (vec![question.into()], rows.collect())
+    })?;
+    let Picked::Row(n) = picked else {
+        bail!("已取消")
+    };
+    println!("{question} {}", texts[n]);
+    Ok(n)
+}
 fn yes(question: &str, default: bool) -> Result<bool> {
+    if interactive() {
+        return Ok(choice(question, &["是", "否"], usize::from(!default))? == 0);
+    }
     loop {
         say(&format!(
             "{question} [{}] ",
@@ -151,39 +186,18 @@ fn yes(question: &str, default: bool) -> Result<bool> {
         }
     }
 }
-/// The terminal shows nothing of what is typed until this is dropped.
-struct Quiet(libc::termios);
-impl Quiet {
-    fn new() -> Option<Self> {
-        unsafe {
-            let mut old: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut old) != 0 {
-                return None;
-            }
-            let mut new = old;
-            // Ctrl+C arrives as a character, so that the terminal is always put back.
-            new.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG);
-            (libc::tcsetattr(0, libc::TCSANOW, &new) == 0).then_some(Self(old))
-        }
-    }
-}
-impl Drop for Quiet {
-    fn drop(&mut self) {
-        unsafe { libc::tcsetattr(0, libc::TCSANOW, &self.0) };
-    }
-}
 fn hidden(question: &str) -> Result<String> {
     say(question);
     if !std::io::stdin().is_terminal() {
         return answer();
     }
-    let quiet = Quiet::new().context("無法隱藏輸入，請換一個終端機")?;
+    let raw = Raw::new().context("無法隱藏輸入，請換一個終端機")?;
     let mut text = vec![];
     for byte in std::io::stdin().lock().bytes() {
         match byte? {
             b'\r' | b'\n' => break,
             3 | 4 => {
-                drop(quiet);
+                drop(raw);
                 println!();
                 bail!("已取消")
             }
@@ -194,7 +208,7 @@ fn hidden(question: &str) -> Result<String> {
             c => text.push(c),
         }
     }
-    drop(quiet);
+    drop(raw);
     println!();
     Ok(String::from_utf8_lossy(&text).trim().to_string())
 }
@@ -224,6 +238,14 @@ fn choose() -> Result<Agents> {
             return Ok(only("codex"));
         }
         _ => {}
+    }
+    if interactive() {
+        let names = ["兩個都用", "Claude Code", "Codex"];
+        return Ok(match choice("選擇 AI 助理：", &names, 0)? {
+            0 => Agents::default(),
+            1 => only("claude"),
+            _ => only("codex"),
+        });
     }
     loop {
         say("選擇 AI 助理：1) Claude Code　2) Codex　3) 兩個都用 [3] ");
@@ -311,15 +333,28 @@ fn link(mut token: String, replace: bool, agents: Agents) -> Result<()> {
         }
     }
 }
-fn setup(lock: &File) -> Result<()> {
+/// What to ask for. The rest stays as it is.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    All,
+    Agents,
+    Bot,
+}
+fn setup(lock: &File, change: Change) -> Result<()> {
     let was_on = systemd::running();
     ensure!(
         was_on || !is_running(lock),
         "DeleGateAI 正在執行，請先結束它再設定"
     );
-    let agents = choose()?;
+    let now = State::load();
+    let agents = match change {
+        // Only once it has run is it known which ones were chosen.
+        Change::Bot if !now.bot.is_empty() => now.agents,
+        _ => choose()?,
+    };
     let old = service::token()?;
     let keep = match old {
+        Some(_) if change != Change::All => change == Change::Agents,
         Some(_) => !yes("已經有 Bot Token，要換成新的嗎？", false)?,
         None => false,
     };
@@ -353,7 +388,7 @@ fn setup(lock: &File) -> Result<()> {
     if was_on || yes("要在背景執行，並在開機時自動啟動嗎？", true)? {
         return start(lock);
     }
-    println!("需要時執行 delegateai start 或 delegateai run。");
+    println!("需要時執行 delegateai，在選單裡啟動。");
     Ok(())
 }
 
@@ -452,8 +487,8 @@ fn status(lock: &File) {
         "  在 Telegram 授權：{}",
         switch(notify::enabled() && notify::approvals(&service::inbox()))
     );
-    if let Some(label) = service::quiet_label() {
-        println!("  {label}");
+    if let Some(at) = service::quiet_until() {
+        println!("  靜音到 {at}");
     }
 }
 fn start(lock: &File) -> Result<()> {
@@ -488,7 +523,9 @@ fn start(lock: &File) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    if systemd::linger() {
+    if !systemd::enabled() {
+        println!("  開機時不會自動啟動，可以在 delegateai 的選單開啟");
+    } else if systemd::linger() {
         println!("✓ 開機時會自動啟動，登出後也會繼續執行");
     } else {
         println!("! 登出後會停止。要讓它繼續執行，並在開機時啟動，請執行：");
@@ -507,11 +544,11 @@ fn stop(lock: &File) -> Result<()> {
     println!("✓ 已停止，開機時也不會啟動");
     Ok(())
 }
-fn logs(follow: bool) -> Result<()> {
+fn logs(follow: bool, lines: usize) -> Result<()> {
     let file = systemd::log();
     ensure!(file.exists(), "還沒有紀錄");
     let mut tail = Command::new("tail");
-    tail.args(["-n", "100"]);
+    tail.arg("-n").arg(lines.to_string());
     if follow {
         tail.arg("-F");
     }
@@ -519,6 +556,11 @@ fn logs(follow: bool) -> Result<()> {
     Ok(())
 }
 fn notices(on: bool) -> Result<()> {
+    set_notices(on)?;
+    println!("✓ 完成通知已{}", switch(on));
+    Ok(())
+}
+fn set_notices(on: bool) -> Result<()> {
     let inbox = service::inbox();
     let failed = notify::toggle(on, &inbox, State::load().agents);
     ensure!(
@@ -529,7 +571,6 @@ fn notices(on: bool) -> Result<()> {
     if on && notify::approvals(&inbox) {
         notify::set_approvals(true, &inbox)?;
     }
-    println!("✓ 完成通知已{}", switch(on));
     Ok(())
 }
 pub(crate) fn quiet_minutes(text: &str) -> Option<i64> {
@@ -545,18 +586,14 @@ pub(crate) fn quiet_minutes(text: &str) -> Option<i64> {
 }
 fn quiet(minutes: i64) -> Result<()> {
     service::set_quiet(minutes)?;
-    println!(
-        "✓ {}",
-        service::quiet_label().unwrap_or("已恢復聲音".into())
-    );
+    match service::quiet_until() {
+        Some(at) => println!("✓ 靜音到 {at}"),
+        None => println!("✓ 已恢復聲音"),
+    }
     Ok(())
 }
 fn approvals(on: bool) -> Result<()> {
-    // Uses the same hooks as the notices.
-    if on && !notify::enabled() {
-        notices(true)?;
-    }
-    notify::set_approvals(on, &service::inbox())?;
+    set_approvals(on)?;
     println!(
         "✓ {}",
         if on {
@@ -566,6 +603,13 @@ fn approvals(on: bool) -> Result<()> {
         }
     );
     Ok(())
+}
+fn set_approvals(on: bool) -> Result<()> {
+    // Uses the same hooks as the notices.
+    if on && !notify::enabled() {
+        set_notices(true)?;
+    }
+    Ok(notify::set_approvals(on, &service::inbox())?)
 }
 fn logout(lock: &File) -> Result<()> {
     if !yes(
@@ -629,6 +673,13 @@ mod systemd {
     pub fn enabled() -> bool {
         ok(&["is-enabled", UNIT])
     }
+    pub fn installed() -> bool {
+        file().is_ok_and(|f| f.exists())
+    }
+    /// Whether it also starts with the computer. Leaves it running or stopped.
+    pub fn boot(on: bool) -> Result<()> {
+        call(&[if on { "enable" } else { "disable" }, UNIT])
+    }
     pub fn log() -> PathBuf {
         service::home().join("delegateai.log")
     }
@@ -668,7 +719,7 @@ WantedBy=default.target
         )
     }
     pub fn install() -> Result<()> {
-        let file = file()?;
+        let (file, first) = (file()?, !installed());
         fs::create_dir_all(file.parent().unwrap())?;
         let program = std::env::current_exe()?;
         let text = unit(
@@ -676,13 +727,19 @@ WantedBy=default.target
             &std::env::var("PATH")?,
             &log().to_string_lossy(),
         );
-        fs::write(file, text)?;
+        fs::write(&file, text)?;
         // Only says when the connection changed, so starting afresh loses little.
         if fs::metadata(log()).is_ok_and(|m| m.len() > 1 << 20) {
             fs::remove_file(log())?;
         }
         call(&["daemon-reload"])?;
-        call(&["enable", UNIT])
+        // An update must not change what the user chose since.
+        if first {
+            boot(true).inspect_err(|_| {
+                let _ = fs::remove_file(file);
+            })?
+        }
+        Ok(())
     }
     pub fn remove() -> Result<()> {
         let file = file()?;

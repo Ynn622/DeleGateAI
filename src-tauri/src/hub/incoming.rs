@@ -1,7 +1,7 @@
 //! Messages, commands, pictures and buttons from the phone.
 use super::*;
 
-const LATE: &str = "訊息已超過 10 分鐘，未執行。請重新傳送。";
+const LATE: &str = "訊息是在電腦收不到時傳的，未執行。請重新傳送。";
 
 impl Hub {
     /// Remove a menu. Works on any age of menu, including after a restart.
@@ -81,11 +81,7 @@ impl Hub {
             self.acknowledge(q, "按鈕已失效，請重新傳送訊息");
             return Ok(());
         };
-        // The button stays for these, as they pass.
-        if self.paused() {
-            self.acknowledge(q, "已暫停新任務");
-            return Ok(());
-        }
+        // The button stays, as this passes.
         if self.shared(&s) {
             self.acknowledge(q, "同一目錄有任務執行中，做完再按一次");
             return Ok(());
@@ -167,9 +163,6 @@ impl Hub {
                 self.say(ai, &text).await?
             }
             Action::Parallel(id, s, mid, text) => {
-                if self.paused() {
-                    return self.say(ai, "已暫停新任務。").await;
-                }
                 self.db.enqueue(id, &s, mid, &text)?;
                 self.receipts.insert(id, (Instant::now(), None));
             }
@@ -397,7 +390,9 @@ impl Hub {
             return Ok(());
         }
         // The computer was asleep or offline. What was meant then may not be wanted now.
-        let late = now() - m["date"].as_i64().unwrap_or(0) > 600;
+        let sent = m["date"].as_i64().unwrap_or(0);
+        let paused = sent < self.ui.resumed();
+        let late = paused || now() - sent > 600;
         let picture = images::incoming(m);
         let album = m["media_group_id"].as_str().filter(|_| picture.is_some());
         let text = m[if picture.is_some() { "caption" } else { "text" }]
@@ -442,9 +437,6 @@ impl Hub {
                 return self.say(ai, "回答提問時只接受文字。").await;
             }
             return self.answer(&k, vec![text.into()]).await;
-        }
-        if !late && self.paused() {
-            return self.say(ai, "已暫停新任務。").await;
         }
         let explicit = r.is_object() && r["forum_topic_created"].is_null();
         let reply = if explicit {
@@ -497,7 +489,11 @@ impl Hub {
             text
         };
         if late {
-            let why = "⏰ 這則訊息傳來時電腦睡著或沒有網路，已超過 10 分鐘，所以還沒執行。";
+            let why = if paused {
+                "⏸ 這則訊息傳來時 DeleGateAI 暫停中，所以還沒執行。"
+            } else {
+                "⏰ 這則訊息傳來時電腦睡著或沒有網路，已超過 10 分鐘，所以還沒執行。"
+            };
             self.db.postpone(id, &s, mid, text, why)?
         } else if self.shared(&s) {
             let b = self.button(ai, "仍要並行", Action::Parallel(id, s, mid, text.into()));

@@ -75,7 +75,7 @@ function render(n) {
   }else if(page===3){
     explain('驗證 Bot Token',['在 @BotFather 傳送 /mybots，選你的 Bot → API Token。','只把 Token 貼到下方安全欄位，請勿傳給你的 Bot。'])
     if(view.phase==='error')note(view.status,true)
-    else if(view.phase==='checking')note(view.status)
+    else if(view.phase==='checking'||view.phase==='paused')note(view.status)
     else note('通過 Bot 身分、話題及 Webhook 檢查後才會更新系統憑證庫。更換 Bot 會中斷目前任務。')
     if(!checking)$('token').focus()
   }else if(confirm){

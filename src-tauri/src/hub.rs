@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{atomic::Ordering, Arc},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::mpsc;
@@ -248,9 +248,6 @@ impl Hub {
         self.api.send(&self.b, ai, text, vec![]).await?;
         Ok(())
     }
-    fn paused(&self) -> bool {
-        self.ui.paused.load(Ordering::Relaxed)
-    }
     /// Stop the button's spinner, and show `text` for a moment. Nothing waits for it.
     fn acknowledge(&self, q: &Value, text: &'static str) {
         let (api, id) = (self.api.clone(), q["id"].clone());
@@ -258,6 +255,10 @@ impl Hub {
             let v = json!({"callback_query_id":id,"text":text});
             let _ = api.call("answerCallbackQuery", v).await;
         });
+    }
+    #[cfg(test)]
+    pub(crate) fn ui(&self) -> &Ui {
+        &self.ui
     }
     #[cfg(test)]
     pub(crate) fn arrived(&mut self, id: i64, ago: Duration) {

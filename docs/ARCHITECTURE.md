@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.13.1。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.14.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
@@ -117,7 +117,8 @@ flowchart TD
 - 授權內容由 danger.rs 判斷是否需要留意：拆解 shell 指令（含引號、管線、`$()` 與 `bash -c`），並檢查寫入的檔案是否在專案外。它看不到腳本檔的內容，只是提醒，不是防護。看不懂的寫法一律當成需要留意。
 - 「這個對話都允許」以對話的原生 ID 記在記憶體，不寫入硬碟。只放行指令、專案內的檔案修改、讀取與網頁查詢，而且不能有需要留意的地方或被遮蔽的指令；MCP 與其他工具一律詢問。
 - 額度每 10 分鐘讀一次：Codex 用 app-server 的 account/rateLimits/read，Claude Code 用 stream-json 的 get_usage 控制要求。兩者都不送出對話，也不耗額度。get_usage 沒有正式文件，讀不到時保留上次的數字。
-- 安靜模式把結束時間寫在資料夾的 quiet 檔，傳送時加上 disable_notification。選單與終端機指令寫的是同一個檔案。
+- 靜音通知把結束時間寫在資料夾的 quiet 檔，傳送時加上 disable_notification。選單與終端機指令寫的是同一個檔案。
+- 桌面版的「暫停」會結束連線，並移除 inbox 與 ask 資料夾，hook 因此不留通知也不等手機，授權直接在電腦上問。恢復時記下時間，更早傳來的訊息一律附「仍要執行」按鈕，不自動執行。
 - App 啟動的 Claude Code 不使用 HTTP hook。Clawd on Desk 會透過它自動拒絕沒有視窗的工作階段，使手機的決定失效。
 
 ### 與桌面版相通
@@ -137,7 +138,9 @@ flowchart TD
 | --- | --- |
 | src/main.rs | 啟動環境，依編譯功能進入桌面版或終端機版 |
 | src/desktop.rs | 選單列、設定視窗與桌面命令（功能 `desktop`，預設） |
+| src/pictures.rs | 讓 macOS 27 顯示選單項目的圖示 |
 | src/terminal.rs | 終端機設定、管理指令與 systemd 服務（功能 `terminal`，不含 Tauri） |
+| src/terminal/menu.rs、screen.rs | 終端機選單，以及方向鍵與畫面更新 |
 | src/ai.rs | 支援的 AI 名單 |
 | src/service.rs | 配對、系統憑證庫、重連與背景執行 |
 | src/telegram.rs、rich.rs | Telegram Bot API、身分與話題檢查、訊息格式 |
@@ -154,7 +157,7 @@ flowchart TD
 | src/live.rs、plugin/ | 把訊息送進開著的 Claude 對話 |
 | src/images.rs | 圖片收發與可傳送範圍檢查 |
 
-圖示由 assets/ 的兩個 SVG 產生，修改後執行 `bash scripts/icons.sh`。
+圖示由 assets/ 的 SVG 產生，修改後執行 `bash scripts/icons.sh`。
 
 ## 擴充其他 AI
 

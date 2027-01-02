@@ -2970,6 +2970,27 @@ async fn late_messages_run_once_when_asked() {
     assert!(h.db.queued().unwrap().is_empty());
 }
 #[tokio::test]
+async fn what_came_during_a_pause_waits_for_the_user() {
+    let dir = tempdir().unwrap();
+    let (mut h, log) = scripted(dir.path(), |_, _| Ok(()));
+    let s = session(&h.db, dir.path(), "A");
+    h.db.map(&s, 1, true).unwrap();
+    h.ui().resume();
+    // Recent enough to run otherwise.
+    let mut m = message(2, "修好它");
+    m["message"]["date"] = json!(now() - 60);
+    h.handle(&m).await.unwrap();
+    assert!(h.db.queued().unwrap().is_empty());
+    h.flush().await.unwrap();
+    let sent = log.lock().unwrap().last().unwrap().1.clone();
+    assert!(sent["text"].as_str().unwrap().contains("暫停中"));
+    h.handle(&press("again2")).await.unwrap();
+    assert_eq!(h.db.queued().unwrap().len(), 1);
+    // Later messages run as always.
+    h.handle(&message(3, "再來")).await.unwrap();
+    assert_eq!(h.db.queued().unwrap().len(), 2);
+}
+#[tokio::test]
 async fn interrupted_tasks_can_be_run_after_a_restart() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("a.sqlite");

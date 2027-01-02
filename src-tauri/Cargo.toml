@@ -1,6 +1,6 @@
 [package]
 name = "telegram-ai-hub"
-version = "0.13.1"
+version = "0.14.0"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -8,7 +8,7 @@ publish = false
 [features]
 default = ["desktop"]
 # Without it: setup and control in the terminal, and one file that needs no system libraries.
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:keyring", "dep:open", "reqwest/native-tls-alpn"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-autostart", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:keyring", "dep:open", "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "reqwest/native-tls-alpn"]
 terminal = ["reqwest/rustls-tls"]
 
 [[example]]
@@ -21,6 +21,7 @@ tauri-build = { version="2", optional=true }
 [dependencies]
 tauri = { version="2", optional=true, features=["tray-icon","image-png","custom-protocol"] }
 tauri-plugin-autostart = { version="2", optional=true }
+tauri-plugin-dialog = { version="2", optional=true }
 tauri-plugin-single-instance = { version="2", optional=true }
 tokio = {version="1", features=["full"]}
 tokio-util = "0.7"
@@ -39,6 +40,10 @@ libc = "0.2"
 open = { version="5", optional=true }
 [target.'cfg(target_os="macos")'.dependencies]
 keyring = {version="3", optional=true, features=["apple-native"]}
+block2 = { version="0.6", optional=true }
+objc2 = { version="0.6", optional=true }
+objc2-app-kit = { version="0.3", optional=true, default-features=false, features=["NSImage","NSMenu","NSMenuItem"] }
+objc2-foundation = { version="0.3", optional=true, default-features=false, features=["NSArray","NSNotification","NSOperation","NSString","block2"] }
 [target.'cfg(windows)'.dependencies]
 keyring = {version="3", optional=true, features=["windows-native"]}
 [target.'cfg(target_os="linux")'.dependencies]

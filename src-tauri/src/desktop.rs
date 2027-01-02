@@ -4,18 +4,28 @@ use crate::{
     service::{self, Ui, View, Worker},
     telegram::{self, Agents},
 };
-use std::{
-    sync::{atomic::Ordering, Mutex},
-    time::Duration,
-};
+use std::{sync::Mutex, time::Duration};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    image::Image,
+    menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
     AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-const QUIET: &str = "安靜模式";
+const QUIET: &str = "靜音通知";
+const PAUSED: &str = "paused";
+const PAUSE: &str = "暫停 DeleGateAI";
+
+/// The pictures beside the menu's own rows. Only macOS paints them to suit the menu.
+macro_rules! picture {
+    ($name:literal) => {
+        cfg!(target_os = "macos")
+            .then(|| Image::from_bytes(include_bytes!(concat!("../icons/menu/", $name, ".png"))))
+            .transpose()
+    };
+}
 
 struct Desktop {
     ui: Ui,
@@ -32,7 +42,21 @@ impl Desktop {
         if let Some(worker) = slot.take() {
             worker.stop()
         }
+        if self.paused() {
+            self.ui.resume()
+        }
         *slot = Some(Worker::start(self.ui.clone(), token, replace, selected));
+    }
+    fn paused(&self) -> bool {
+        self.ui.get().phase == PAUSED
+    }
+    /// Nothing in either direction until `restore`. The computer asks by itself meanwhile.
+    fn pause(&self) {
+        self.stop();
+        // Without this folder the hooks leave no notes, which would all arrive later.
+        let _ = std::fs::remove_dir_all(service::inbox());
+        self.ui
+            .update(PAUSED, "已暫停，手機收不到也傳不進來", 3, |_| {})
     }
     fn notify(&self, on: bool) -> Result<(), String> {
         let failed = notify::toggle(on, &service::inbox(), self.ui.get().agents);
@@ -198,7 +222,10 @@ fn steady_login() {
 }
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        crate::pictures::show();
+    }
     let h = app.handle().clone();
     let ui = Ui::default();
     ui.notify(notify::enabled());
@@ -215,7 +242,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let line = || PredefinedMenuItem::separator(&h);
     let status = item("status", "正在啟動", false)?;
     let count = item("count", "執行中 0", false)?;
-    let pause = check("pause", "暫停新任務", true, false)?;
+    let pause = IconMenuItem::with_id(&h, "pause", PAUSE, false, None, None::<&str>)?;
+    pause.set_icon_templated(picture!("pause")?)?;
 
     let agents = Submenu::new(&h, "AI 助理", true)?;
     let mut rows = vec![];
@@ -256,6 +284,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &loud,
         ],
     )?;
+    quiet.set_icon_templated(picture!("quiet")?)?;
     let bot = Submenu::with_items(
         &h,
         "Bot 與連線",
@@ -279,6 +308,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         &[
             &status,
             &count,
+            &line()?,
             &pause,
             &quiet,
             &line()?,
@@ -297,18 +327,19 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ],
     )?;
     // macOS paints the one-colour icon to suit the menu bar. Others show it as it is.
-    let icon = |quiet: bool| {
-        tauri::image::Image::from_bytes(match (cfg!(target_os = "macos"), quiet) {
-            (true, false) => include_bytes!("../icons/tray.png").as_slice(),
-            (true, true) => include_bytes!("../icons/tray-quiet.png").as_slice(),
-            (false, false) => include_bytes!("../icons/icon.png").as_slice(),
-            (false, true) => include_bytes!("../icons/icon-quiet.png").as_slice(),
+    let icon = |paused: bool, quiet: bool| {
+        Image::from_bytes(match (cfg!(target_os = "macos"), paused, quiet) {
+            (true, true, _) => include_bytes!("../icons/tray-paused.png").as_slice(),
+            (true, _, true) => include_bytes!("../icons/tray-quiet.png").as_slice(),
+            (true, ..) => include_bytes!("../icons/tray.png").as_slice(),
+            (_, true, _) => include_bytes!("../icons/icon-paused.png").as_slice(),
+            (_, _, true) => include_bytes!("../icons/icon-quiet.png").as_slice(),
+            _ => include_bytes!("../icons/icon.png").as_slice(),
         })
     };
-    let pause_handler = pause.clone();
     let notice_item = desktop_notice.clone();
     let tray = TrayIconBuilder::new()
-        .icon_templated(icon(false)?)
+        .icon_templated(icon(false, false)?)
         .tooltip("DeleGateAI")
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -337,12 +368,27 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         show(app)
                     }
                 }
-                "pause" => {
-                    d.ui.paused.store(
-                        pause_handler.is_checked().unwrap_or(true),
-                        Ordering::Relaxed,
-                    );
-                }
+                "pause" if d.paused() => d.restore(),
+                "pause" => match d.ui.get().count {
+                    0 => d.pause(),
+                    n => {
+                        let app = app.clone();
+                        app.dialog()
+                            .message(format!(
+                                "有 {n} 個任務正在執行，現在暫停會中斷。恢復後可以在 Telegram 按「仍要執行」重做。"
+                            ))
+                            .title("暫停 DeleGateAI？")
+                            .buttons(MessageDialogButtons::OkCancelCustom(
+                                "中斷並暫停".into(),
+                                "取消".into(),
+                            ))
+                            .show(move |sure| {
+                                if sure {
+                                    app.state::<Desktop>().pause()
+                                }
+                            })
+                    }
+                },
                 "notify" => {
                     let on = desktop_notice.is_checked().unwrap_or(false);
                     let ok = d.notify(on).is_ok();
@@ -367,7 +413,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 id if id.starts_with("quiet") => {
                     let minutes = id[5..].parse().unwrap_or(0);
                     if service::set_quiet(minutes).is_err() {
-                        d.ui.status("無法更新安靜模式，請檢查資料夾權限")
+                        d.ui.status("無法更新靜音設定，請檢查資料夾權限")
                     }
                 }
                 "login" => {
@@ -396,29 +442,41 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         show(&h)
     }
     std::thread::spawn(move || {
-        let mut prev = (String::new(), 0, false, 0);
+        let mut prev = (String::new(), 0, String::new(), 0);
         let mut shown = None;
         let mut silent = None;
+        let mut drawn = (false, false);
         loop {
+            let v = ui.get();
             let until = telegram::quiet(&service::quiet_file());
             if silent != until {
                 silent = until;
-                let label = service::quiet_label();
+                let label = service::quiet_until();
                 let _ = loud.set_enabled(label.is_some());
-                if let Ok(icon) = icon(label.is_some()) {
+                let _ = quiet.set_text(label.map_or(QUIET.into(), |l| format!("{QUIET}：到 {l}")));
+            }
+            let state = (v.phase == PAUSED, silent.is_some());
+            if drawn != state {
+                drawn = state;
+                if let Ok(icon) = icon(state.0, state.1) {
                     let _ = tray.set_icon_templated(Some(icon));
                 }
-                let _ = quiet.set_text(label.map_or(QUIET.into(), |l| format!("{QUIET}：{l}")));
             }
-            let v = ui.get();
-            let paused = ui.paused.load(Ordering::Relaxed);
-            if prev.0 != v.status || prev.2 != paused {
-                let _ = status.set_text(if paused {
-                    "已暫停新任務"
+            if prev.0 != v.status {
+                let _ = status.set_text(&v.status);
+            }
+            if prev.2 != v.phase {
+                let paused = v.phase == PAUSED;
+                let (label, icon) = if paused {
+                    ("恢復 DeleGateAI", picture!("resume"))
                 } else {
-                    &v.status
-                });
-                let _ = pause.set_checked(paused);
+                    (PAUSE, picture!("pause"))
+                };
+                let _ = pause.set_text(label);
+                let _ = pause.set_icon_templated(icon.ok().flatten());
+                let _ = pause.set_enabled(matches!(v.phase.as_str(), PAUSED | "ready"));
+                // Switching these on would let the hooks wait for a phone that gets nothing.
+                let _ = notices.set_enabled(!paused);
             }
             if prev.3 != v.revision {
                 let _ = notice_item.set_checked(v.notify);
@@ -436,7 +494,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 let handle = h.clone();
                 let _ = h.run_on_main_thread(move || show(&handle));
             }
-            prev = (v.status, v.count, paused, v.revision);
+            prev = (v.status, v.count, v.phase, v.revision);
             std::thread::sleep(Duration::from_millis(600));
         }
     });
@@ -450,6 +508,7 @@ pub fn run(lock: std::fs::File) {
                 show(app)
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             snapshot,

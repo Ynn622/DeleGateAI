@@ -1,9 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="152 156 750 750">
-<mask id="q" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="744" cy="730" r="188"/></mask>
-<g mask="url(#q)">
-<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><path d="M384 560H620V930L384 730Z"/></mask>
-<path d="M318 212H482.0A280.0 280.0 0 0 1 482.0 772H318Q292 772 292 746V238Q292 212 318 212ZM384 304V680H482.0A188.0 188.0 0 0 0 482.0 304Z" fill-rule="evenodd" mask="url(#m)"/>
-<path d="M430 350L574 404V838L430 716Z" stroke="#000" stroke-width="12" stroke-linejoin="round"/>
-</g>
-<path d="M738 590A141 141 0 1 0 884 765A117 117 0 0 1 738 590Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="192 157 670 670">
+<path d="M318 212H482A280 280 0 0 1 482 772H318Q292 772 292 746V238Q292 212 318 212ZM360 280V704H482A212 212 0 0 0 482 280Z" fill-rule="evenodd"/>
+<path transform="translate(524 492) scale(.88) translate(-517 -494)" d="M505 357A138 138 0 1 0 650 532A122 122 0 0 1 505 357Z"/>
 </svg>
