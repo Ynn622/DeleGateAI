@@ -36,7 +36,7 @@ impl Service {
     }
 }
 fn title() -> String {
-    format!("DeleGateAI {}", env!("CARGO_PKG_VERSION"))
+    format!("▎DeleGateAI {}", env!("CARGO_PKG_VERSION"))
 }
 fn home(lock: &File, service: &Service) -> (Vec<String>, Vec<(Do, Row)>) {
     let state = State::load();
@@ -77,7 +77,7 @@ fn home(lock: &File, service: &Service) -> (Vec<String>, Vec<(Do, Row)>) {
 /// Print what went wrong. The menu continues below it.
 fn told(result: Result<()>) {
     if let Err(e) = result {
-        println!("✗ {e}");
+        tell(&format!("✗ {e}"));
     }
     println!();
 }
@@ -134,7 +134,10 @@ fn quiet_for() -> Result<bool> {
             (120, Row::new("2 小時")),
             (480, Row::new("8 小時")),
         ];
-        let mut head = vec!["靜音通知".into(), "這段時間的訊息照收，但手機不響。".into()];
+        let mut head = vec![
+            "▎靜音通知".into(),
+            "這段時間的訊息照收，但手機不響。".into(),
+        ];
         if let Some(at) = service::quiet_until() {
             head.push(format!("目前靜音到 {at}"));
             rows.push((0, Row::new("恢復聲音")));
@@ -154,7 +157,7 @@ fn notices_menu() -> Result<bool> {
         let picked = pick(&mut at, INNER, || {
             let on = notify::enabled();
             let asks = on && notify::approvals(&service::inbox());
-            let mut head = vec!["通知與授權".into()];
+            let mut head = vec!["▎通知與授權".into()];
             head.extend(error.iter().map(|e| format!("✗ {e}")));
             let rows = vec![
                 (
@@ -180,7 +183,7 @@ fn notices_menu() -> Result<bool> {
 fn bot(lock: &File) -> Result<bool> {
     let picked = pick(&mut 0, INNER, || {
         let bot = State::load().bot;
-        let mut head = vec!["Bot 與連線".into()];
+        let mut head = vec!["▎Bot 與連線".into()];
         if !bot.is_empty() {
             head.push(format!("https://t.me/{bot}"));
         }

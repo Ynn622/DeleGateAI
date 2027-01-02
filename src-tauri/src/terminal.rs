@@ -6,11 +6,11 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
-use screen::{interactive, pick, Picked, Raw, Row};
+use screen::{complain, interactive, paint, pick, tell, Picked, Raw, Row, ACCENT, BOLD, DIM};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{BufRead, IsTerminal, Read, Write},
+    io::{BufRead, Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -97,7 +97,7 @@ pub fn run(lock: File) -> i32 {
         ["quiet", time] => match quiet_minutes(time) {
             Some(minutes) => quiet(minutes),
             None => {
-                eprintln!("✗ 請寫成 30m、1h 或 off，最長 24h");
+                complain("請寫成 30m、1h 或 off，最長 24h");
                 return 2;
             }
         },
@@ -130,7 +130,7 @@ pub fn run(lock: File) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("✗ {e}");
+            complain(&e.to_string());
             1
         }
     }
@@ -138,7 +138,7 @@ pub fn run(lock: File) -> i32 {
 /// `delegateai` by itself: the setup once, and the menu from then on.
 fn first(lock: &File) -> Result<i32> {
     if service::token()?.is_none() {
-        println!("DeleGateAI 設定\n");
+        tell("▎DeleGateAI 設定");
         setup(lock, Change::All)?;
         println!();
     }
@@ -166,7 +166,7 @@ fn choice(question: &str, texts: &[&str], at: usize) -> Result<usize> {
     let Picked::Row(n) = picked else {
         bail!("已取消")
     };
-    println!("{question} {}", texts[n]);
+    println!("{question} {}", paint(ACCENT, texts[n]));
     Ok(n)
 }
 fn yes(question: &str, default: bool) -> Result<bool> {
@@ -186,13 +186,14 @@ fn yes(question: &str, default: bool) -> Result<bool> {
         }
     }
 }
-fn hidden(question: &str) -> Result<String> {
+/// The text is shown while it is typed or pasted, and shortened once it is complete.
+fn ask_secret(question: &str) -> Result<String> {
     say(question);
-    if !std::io::stdin().is_terminal() {
+    if !interactive() {
         return answer();
     }
-    let raw = Raw::new().context("無法隱藏輸入，請換一個終端機")?;
-    let mut text = vec![];
+    let raw = Raw::new().context("這個終端機不能輸入，請換一個")?;
+    let mut text = String::new();
     for byte in std::io::stdin().lock().bytes() {
         match byte? {
             b'\r' | b'\n' => break,
@@ -202,15 +203,36 @@ fn hidden(question: &str) -> Result<String> {
                 bail!("已取消")
             }
             8 | 127 => {
-                text.pop();
+                if text.pop().is_some() {
+                    say("\x08 \x08")
+                }
             }
-            21 => text.clear(),
-            c => text.push(c),
+            21 => say(&"\x08 \x08".repeat(std::mem::take(&mut text).len())),
+            c @ b' '..=b'~' => {
+                text.push(c.into());
+                say(&text[text.len() - 1..])
+            }
+            _ => {}
         }
     }
     drop(raw);
+    let text = text.trim().to_string();
+    if secret(&text) {
+        // Back to where the question began, also when the window is narrow.
+        let up = screen::rows(question, &text) - 1;
+        let up = if up > 0 {
+            format!("\x1b[{up}A")
+        } else {
+            String::new()
+        };
+        let short = text.split(':').next().unwrap_or_default();
+        say(&format!(
+            "{up}\r\x1b[J{question}{}",
+            paint(DIM, &format!("{short}:••••"))
+        ));
+    }
     println!();
-    Ok(String::from_utf8_lossy(&text).trim().to_string())
+    Ok(text)
 }
 
 // Setup
@@ -225,30 +247,31 @@ fn choose() -> Result<Agents> {
         claude: ai == "claude",
         codex: ai == "codex",
     };
+    tell("\n▎AI 助理");
     match (claude, codex) {
         (false, false) => {
             bail!("找不到 claude 或 codex 指令。請先安裝並登入其中一個，再執行一次。")
         }
         (true, false) => {
-            println!("AI 助理：Claude Code（沒有找到 codex）");
+            tell("✓ 使用 Claude Code（沒有找到 codex）");
             return Ok(only("claude"));
         }
         (false, true) => {
-            println!("AI 助理：Codex（沒有找到 claude）");
+            tell("✓ 使用 Codex（沒有找到 claude）");
             return Ok(only("codex"));
         }
         _ => {}
     }
     if interactive() {
         let names = ["兩個都用", "Claude Code", "Codex"];
-        return Ok(match choice("選擇 AI 助理：", &names, 0)? {
+        return Ok(match choice("要使用哪一個？", &names, 0)? {
             0 => Agents::default(),
             1 => only("claude"),
             _ => only("codex"),
         });
     }
     loop {
-        say("選擇 AI 助理：1) Claude Code　2) Codex　3) 兩個都用 [3] ");
+        say("要使用哪一個？1) Claude Code　2) Codex　3) 兩個都用 [3] ");
         match answer()?.as_str() {
             "1" => return Ok(only("claude")),
             "2" => return Ok(only("codex")),
@@ -258,17 +281,25 @@ fn choose() -> Result<Agents> {
     }
 }
 fn ask_token() -> Result<String> {
-    println!("\n到 Telegram 的 @BotFather：");
-    println!("  1. 傳送 /newbot，照指示建立新的 Bot，不要和其他服務共用。");
+    tell("\n▎建立 Bot");
+    tell("1. 開啟 https://t.me/BotFather");
     println!(
-        "  2. 按 Open App → 選你的 Bot → Bot Settings → Threads Settings，打開 Threaded Mode。\n"
+        "2. 傳送 {}，照指示建立新的 Bot，不要和其他服務共用。",
+        paint(BOLD, "/newbot")
+    );
+    println!(
+        "3. 按 {} → 選你的 Bot → {}\n   → {}，打開 {}。\n",
+        paint(BOLD, "Open App"),
+        paint(BOLD, "Bot Settings"),
+        paint(BOLD, "Threads Settings"),
+        paint(BOLD, "Threaded Mode")
     );
     loop {
-        let token = hidden("貼上 Bot Token（不會顯示）後按 Enter：")?;
+        let token = ask_secret("貼上 Bot Token 後按 Enter：")?;
         if secret(&token) {
             return Ok(token);
         }
-        println!("這不是完整的 Token，請只貼上 BotFather 給的那一串。");
+        tell("! 這不是完整的 Token，請只貼上 BotFather 給的那一串。");
     }
 }
 /// Follow the connection until it works, asking what has to be asked.
@@ -276,12 +307,12 @@ fn connect(token: String, replace: bool, agents: Agents) -> Result<View> {
     let ui = Ui::default();
     let worker = Worker::start(ui.clone(), token, replace, Some(agents));
     let (mut seen, mut verified) = (String::new(), false);
-    println!("正在驗證…");
+    println!("{}", paint(DIM, "正在驗證…"));
     let result = loop {
         let v = ui.get();
         if !v.bot.is_empty() && !verified {
             verified = true;
-            println!("✓ 已驗證 @{}", v.bot);
+            tell(&format!("✓ 已驗證 @{}", v.bot));
         }
         // Other changes, such as the notices switch, must not ask the same again.
         let step = format!("{} {}{}", v.phase, v.code, v.challenge);
@@ -292,8 +323,12 @@ fn connect(token: String, replace: bool, agents: Agents) -> Result<View> {
         seen = step;
         match v.phase.as_str() {
             "pair" => {
-                println!("\n請在 5 分鐘內，把下面這一行傳給 https://t.me/{}", v.bot);
-                println!("\n  {}\n", v.code);
+                tell("\n▎配對手機");
+                tell(&format!(
+                    "5 分鐘內，把下面這一行傳給 https://t.me/{}",
+                    v.bot
+                ));
+                println!("\n  {}\n", paint(ACCENT, &v.code));
             }
             "confirm" => {
                 let ok = yes(
@@ -320,11 +355,11 @@ fn link(mut token: String, replace: bool, agents: Agents) -> Result<()> {
     loop {
         match connect(token.clone(), replace, agents) {
             Ok(v) => {
-                println!("✓ 已連上 @{}，可以使用 {}", v.bot, agents.names());
+                tell(&format!("✓ 已連上 @{}，可以使用 {}", v.bot, agents.names()));
                 return Ok(());
             }
             Err(e) => {
-                println!("✗ {e}");
+                tell(&format!("✗ {e}"));
                 ensure!(yes("要再試一次嗎？", true)?, "設定還沒完成");
                 if replace && !yes("用同一個 Token 嗎？", true)? {
                     token = ask_token()?;
@@ -377,12 +412,13 @@ fn setup(lock: &File, change: Change) -> Result<()> {
     }
     done?;
     if agents.codex {
-        println!("\n要收到 Codex 的通知：執行 codex，在「Hooks need review」選 Review hooks，");
+        tell("\n▎信任 Codex 的通知");
+        println!("執行 codex，在「Hooks need review」選 Review hooks，");
         println!("確認內容有 telegram-ai-hub.sh 後信任。");
     }
-    println!();
+    tell("\n▎背景執行");
     if !systemd::available() {
-        println!("這台電腦不能使用 systemd 的使用者服務。請用 delegateai run 執行。");
+        tell("! 這台電腦不能使用 systemd 的使用者服務。請用 delegateai run 執行。");
         return Ok(());
     }
     if was_on || yes("要在背景執行，並在開機時自動啟動嗎？", true)? {
@@ -405,16 +441,16 @@ fn serve(lock: &File) -> i32 {
     let token = match given.map_or_else(service::token, |t| Ok(Some(t))) {
         Ok(Some(token)) => token,
         Ok(None) => {
-            eprintln!("✗ 還沒設定，請先執行 delegateai setup");
+            complain("還沒設定，請先執行 delegateai setup");
             return SETUP_NEEDED;
         }
         Err(_) => {
-            eprintln!("✗ 無法讀取 Token");
+            complain("無法讀取 Token");
             return 1;
         }
     };
     if lock.try_lock_exclusive().is_err() {
-        eprintln!("✗ DeleGateAI 已經在執行");
+        complain("DeleGateAI 已經在執行");
         return 1;
     }
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -438,7 +474,7 @@ fn serve(lock: &File) -> i32 {
         }
         match v.phase.as_str() {
             "pair" => {
-                eprintln!("✗ 還沒配對，請先執行 delegateai setup");
+                complain("還沒配對，請先執行 delegateai setup");
                 break SETUP_NEEDED;
             }
             "error" if v.status == crate::hub::DISABLED => break SETUP_NEEDED,
@@ -467,13 +503,13 @@ fn switch(on: bool) -> &'static str {
 fn status(lock: &File) {
     let s = State::load();
     if is_running(lock) {
-        println!("● {}", s.status);
+        tell(&format!("● {}", s.status));
         println!("  執行中的任務：{}", s.count);
         for ai in &ai::ALL {
             println!("  {}", ai.state(s.agents.enabled(ai.id)));
         }
     } else {
-        println!("○ 沒有在執行");
+        tell("○ 沒有在執行");
         if s.phase == "error" {
             println!("  上次停止的原因：{}", s.status);
         }
@@ -513,7 +549,7 @@ fn start(lock: &File) -> Result<()> {
     loop {
         let s = State::load();
         if s.phase == "ready" {
-            println!("✓ {}，正在背景執行", s.status);
+            tell(&format!("✓ {}，正在背景執行", s.status));
             break;
         }
         ensure!(s.phase != "error", "{}", s.status);
@@ -526,9 +562,9 @@ fn start(lock: &File) -> Result<()> {
     if !systemd::enabled() {
         println!("  開機時不會自動啟動，可以在 delegateai 的選單開啟");
     } else if systemd::linger() {
-        println!("✓ 開機時會自動啟動，登出後也會繼續執行");
+        tell("✓ 開機時會自動啟動，登出後也會繼續執行");
     } else {
-        println!("! 登出後會停止。要讓它繼續執行，並在開機時啟動，請執行：");
+        tell("! 登出後會停止。要讓它繼續執行，並在開機時啟動，請執行：");
         println!("  sudo loginctl enable-linger {}", systemd::user());
     }
     Ok(())
@@ -541,7 +577,7 @@ fn stop(lock: &File) -> Result<()> {
         !is_running(lock),
         "它不是在背景服務中執行。請到執行 delegateai run 的終端機按 Ctrl+C"
     );
-    println!("✓ 已停止，開機時也不會啟動");
+    tell("✓ 已停止，開機時也不會啟動");
     Ok(())
 }
 fn logs(follow: bool, lines: usize) -> Result<()> {
@@ -557,7 +593,7 @@ fn logs(follow: bool, lines: usize) -> Result<()> {
 }
 fn notices(on: bool) -> Result<()> {
     set_notices(on)?;
-    println!("✓ 完成通知已{}", switch(on));
+    tell(&format!("✓ 完成通知已{}", switch(on)));
     Ok(())
 }
 fn set_notices(on: bool) -> Result<()> {
@@ -587,21 +623,18 @@ pub(crate) fn quiet_minutes(text: &str) -> Option<i64> {
 fn quiet(minutes: i64) -> Result<()> {
     service::set_quiet(minutes)?;
     match service::quiet_until() {
-        Some(at) => println!("✓ 靜音到 {at}"),
-        None => println!("✓ 已恢復聲音"),
+        Some(at) => tell(&format!("✓ 靜音到 {at}")),
+        None => tell("✓ 已恢復聲音"),
     }
     Ok(())
 }
 fn approvals(on: bool) -> Result<()> {
     set_approvals(on)?;
-    println!(
-        "✓ {}",
-        if on {
-            "電腦的授權會送到 Telegram"
-        } else {
-            "授權只在電腦上詢問"
-        }
-    );
+    tell(if on {
+        "✓ 電腦的授權會送到 Telegram"
+    } else {
+        "✓ 授權只在電腦上詢問"
+    });
     Ok(())
 }
 fn set_approvals(on: bool) -> Result<()> {
@@ -627,7 +660,7 @@ fn logout(lock: &File) -> Result<()> {
         "Token 已刪除，但無法更新 {} 的 hook 設定",
         failed.join("、")
     );
-    println!("✓ 已刪除。配對紀錄與對話仍保留，下次設定可以沿用。");
+    tell("✓ 已刪除。配對紀錄與對話仍保留，下次設定可以沿用。");
     println!("  不再使用這個 Bot 的話，也請到 @BotFather 撤銷 Token。");
     Ok(())
 }

@@ -35,6 +35,75 @@ pub fn interactive() -> bool {
         && std::env::var("TERM").is_ok_and(|t| !t.is_empty() && t != "dumb")
 }
 
+// The sixteen basic colours, so that they fit the theme of the terminal.
+pub const BOLD: &str = "1";
+pub const DIM: &str = "2";
+pub const ACCENT: &str = "1;36";
+const RED: &str = "31";
+const GREEN: &str = "32";
+const YELLOW: &str = "33";
+const LINK: &str = "4;36";
+
+/// Parts of a line, each with its colour.
+type Line = Vec<(&'static str, String)>;
+
+fn colours(terminal: bool) -> bool {
+    let set = |name| std::env::var(name).unwrap_or_default();
+    terminal && set("NO_COLOR").is_empty() && !matches!(set("TERM").as_str(), "" | "dumb")
+}
+fn coloured(line: &Line, on: bool) -> String {
+    line.iter()
+        .map(|(tone, text)| match tone.is_empty() || !on {
+            true => text.clone(),
+            _ => format!("\x1b[{tone}m{text}\x1b[0m"),
+        })
+        .collect()
+}
+/// Colours that follow from how a line begins, and from a link in it.
+fn toned(text: &str) -> Line {
+    let (sign, rest) = text.split_at(text.chars().next().map_or(0, char::len_utf8));
+    let (first, then) = match sign {
+        "▎" => (ACCENT, BOLD),
+        "✓" => (GREEN, ""),
+        "✗" => (RED, ""),
+        "!" => (YELLOW, ""),
+        "●" if rest.starts_with(" 已連線 ") => (GREEN, ""),
+        "●" => (YELLOW, ""),
+        "○" => (DIM, ""),
+        _ => ("", ""),
+    };
+    let (sign, rest) = if first.is_empty() {
+        ("", text)
+    } else {
+        (sign, rest)
+    };
+    let at = rest.find("https://").unwrap_or(rest.len());
+    let (before, link) = rest.split_at(at);
+    let (link, after) = link.split_at(link.find(' ').unwrap_or(link.len()));
+    [(first, sign), (then, before), (LINK, link), (then, after)]
+        .into_iter()
+        .filter(|(_, t)| !t.is_empty())
+        .map(|(tone, t)| (tone, t.to_string()))
+        .collect()
+}
+pub fn paint(tone: &'static str, text: &str) -> String {
+    let on = colours(std::io::stdout().is_terminal());
+    coloured(&vec![(tone, text.into())], on)
+}
+/// A line break at the start leaves a line empty.
+pub fn tell(text: &str) {
+    let on = colours(std::io::stdout().is_terminal());
+    let text = text
+        .strip_prefix('\n')
+        .inspect(|_| println!())
+        .unwrap_or(text);
+    println!("{}", coloured(&toned(text), on));
+}
+pub fn complain(text: &str) {
+    let on = colours(std::io::stderr().is_terminal());
+    eprintln!("{}", coloured(&toned(&format!("✗ {text}")), on));
+}
+
 #[derive(Debug, PartialEq)]
 enum Key {
     Up,
@@ -102,6 +171,17 @@ fn cut(text: &str, columns: usize) -> String {
     }
     out
 }
+fn cut_line(line: Line, columns: usize) -> Line {
+    let mut left = columns;
+    line.into_iter()
+        .map_while(|(tone, text)| {
+            let part = cut(&text, left);
+            // Nothing may follow a part that was shortened.
+            left = if part == text { left - width(&part) } else { 0 };
+            (!part.is_empty()).then_some((tone, part))
+        })
+        .collect()
+}
 fn size() -> (usize, usize) {
     let mut s: libc::winsize = unsafe { std::mem::zeroed() };
     let ok = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut s) } == 0;
@@ -110,6 +190,11 @@ fn size() -> (usize, usize) {
     } else {
         (80, 24)
     }
+}
+
+/// How many rows of the window a question and its answer take.
+pub fn rows(question: &str, answer: &str) -> usize {
+    (width(question) + width(answer)).max(1).div_ceil(size().0)
 }
 
 pub struct Row {
@@ -136,24 +221,33 @@ impl Row {
     }
 }
 /// The lines of a list, and which of them is the chosen row.
-fn lines(head: &[String], rows: &[&Row], at: usize, hint: &str) -> (Vec<String>, usize) {
+fn lines(head: &[String], rows: &[&Row], at: usize, hint: &str) -> (Vec<Line>, usize) {
     let column = rows.iter().map(|r| width(&r.label)).max().unwrap_or(0) + 3;
-    let mut out = head.to_vec();
-    out.push(String::new());
+    let mut out: Vec<Line> = head.iter().map(|h| toned(h)).collect();
+    out.push(vec![]);
     let chosen = out.len() + at;
     for (n, row) in rows.iter().enumerate() {
-        let mut line = format!("{} {}", if n == at { "❯" } else { " " }, row.label);
+        let (mark, tone) = if n == at { ("❯", ACCENT) } else { (" ", "") };
+        let mut line = vec![(tone, format!("{mark} {}", row.label))];
         if row.more || !row.value.is_empty() {
-            line += &" ".repeat(column - width(&row.label));
-            line += &row.value;
+            line.push(("", " ".repeat(column - width(&row.label))));
+        }
+        if !row.value.is_empty() {
+            let tone = match row.value.as_str() {
+                "開啟" => GREEN,
+                "關閉" => DIM,
+                _ => "",
+            };
+            line.push((tone, row.value.clone()));
         }
         if row.more {
-            line += if row.value.is_empty() { "›" } else { "  ›" };
+            let gap = if row.value.is_empty() { "" } else { "  " };
+            line.push((DIM, format!("{gap}›")));
         }
         out.push(line)
     }
-    out.push(String::new());
-    out.push(hint.into());
+    out.push(vec![]);
+    out.push(vec![(DIM, hint.into())]);
     (out, chosen)
 }
 
@@ -178,26 +272,19 @@ impl Screen {
             self.drawn = 0;
         }
     }
-    fn draw(&mut self, (lines, chosen): (Vec<String>, usize)) {
+    fn draw(&mut self, (lines, chosen): (Vec<Line>, usize)) {
         let (columns, height) = size();
         // A line that wraps, or a list that scrolls, could not be erased again.
         let most = height.saturating_sub(1).max(1);
         let skip = (chosen + 1)
             .saturating_sub(most)
             .min(lines.len().saturating_sub(most));
-        let mut text = String::new();
-        let last = lines.len() - 1;
-        let shown = lines.iter().enumerate().skip(skip).take(most);
-        let count = shown.len();
-        for (n, line) in shown {
-            let line = cut(line, columns.saturating_sub(1));
-            text += &match n {
-                n if n == chosen => format!("\x1b[1;36m{line}\x1b[0m\n"),
-                0 => format!("\x1b[1m{line}\x1b[0m\n"),
-                n if n == last => format!("\x1b[2m{line}\x1b[0m\n"),
-                _ => format!("{line}\n"),
-            };
-        }
+        let on = colours(true);
+        let shown = lines.into_iter().skip(skip).take(most);
+        let shown: Vec<String> = shown
+            .map(|line| coloured(&cut_line(line, columns.saturating_sub(1)), on) + "\n")
+            .collect();
+        let (count, text) = (shown.len(), shown.concat());
         if text != self.last {
             self.erase();
             print!("{text}");
@@ -282,6 +369,7 @@ mod tests {
         ];
         let rows: Vec<&Row> = rows.iter().collect();
         let (out, chosen) = lines(&["標題".into()], &rows, 1, "提示");
+        let out: Vec<String> = out.iter().map(|line| coloured(line, false)).collect();
         assert_eq!(
             out,
             [
@@ -295,5 +383,24 @@ mod tests {
             ]
         );
         assert_eq!(chosen, 3);
+    }
+    #[test]
+    fn colours_follow_the_meaning() {
+        let show = |text| coloured(&toned(text), true);
+        assert_eq!(show("✓ 好"), "\x1b[32m✓\x1b[0m 好");
+        assert_eq!(show("● 已連線 @a"), "\x1b[32m●\x1b[0m 已連線 @a");
+        assert_eq!(show("● 重新連線中"), "\x1b[33m●\x1b[0m 重新連線中");
+        assert_eq!(
+            show("開啟 https://t.me/a 後"),
+            "開啟 \x1b[4;36mhttps://t.me/a\x1b[0m 後"
+        );
+        // Nothing is lost without colours, and a narrow window cuts between the parts too.
+        for text in ["", "▎標題", "一般", "! 看 https://t.me/a"] {
+            assert_eq!(coloured(&toned(text), false), text);
+        }
+        assert_eq!(
+            coloured(&cut_line(toned("✓ 好 https://a"), 7), false),
+            "✓ 好 ht"
+        );
     }
 }
