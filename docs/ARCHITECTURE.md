@@ -1,6 +1,6 @@
 # 架構與技術
 
-適用於 0.14.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
+適用於 0.15.0。DeleGateAI 是單一的桌面程式，支援 macOS 與 Ubuntu：一端用 HTTPS 連到 Telegram，另一端在本機啟動 Claude Code 與 Codex。沒有自己的伺服器，也不開放對外連接埠。
 
 ## 整體架構
 
