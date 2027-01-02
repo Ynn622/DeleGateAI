@@ -131,6 +131,7 @@ flowchart TD
 
 - 收到的圖片以任務編號存放。Claude 以 base64 內容區塊接收，Codex 以 localImage 接收。電腦正開著的 Codex 對話只能收文字，因此改附圖片路徑。
 - 傳回手機的圖片經 outbox 排在回答之後。路徑先解析連結與 ..，再確認位於專案或該對話的 Codex 產圖資料夾，並以檔案內容判斷格式。Telegram 拒收照片時改以檔案傳送。
+- Claude App 畫的圖（show_widget 工具）是網頁片段，不是檔案。完成通知到達時，從對話紀錄取出最近一輪的片段，補上 App 提供的樣式後，在背景的 WKWebView 畫成 PNG，再排進 outbox。文字不等圖片，先列出圖號與名稱，圖片說明用同一個名稱。頁面只能連到 App 允許的幾個來源，讀不到本機檔案。無法畫時改傳一句提示。
 
 ## 程式檔分工
 
@@ -155,6 +156,7 @@ flowchart TD
 | src/ask.rs、notify.rs、watch.rs、hook.sh | 電腦端授權、完成通知與 hook |
 | src/danger.rs | 判斷哪些動作需要留意 |
 | src/live.rs、plugin/ | 把訊息送進開著的 Claude 對話 |
+| src/drawing.rs、drawing.css | 把 Claude App 畫的圖變成圖片 |
 | src/images.rs | 圖片收發與可傳送範圍檢查 |
 
 圖示由 assets/ 的 SVG 產生，修改後執行 `bash scripts/icons.sh`。

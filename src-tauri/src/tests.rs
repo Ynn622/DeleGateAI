@@ -328,7 +328,11 @@ async fn cli_protocol_roundtrip() {
                     }
                     Event::Model(_, id) => model = crate::ai::model(&id),
                     Event::Progress(..) => {}
-                    Event::Usage(..) | Event::Limits(..) | Event::Health(_) | Event::Plugin => {}
+                    Event::Usage(..)
+                    | Event::Limits(..)
+                    | Event::Health(_)
+                    | Event::Plugin
+                    | Event::Drawn(..) => {}
                     Event::Ask(_, request, reply) => {
                         let detail = request.summary + &request.detail;
                         assert!(detail.contains("echo"));
@@ -1870,6 +1874,7 @@ async fn pictures_follow_the_answer() {
             let fields = &log[1].1["fields"];
             assert_eq!(fields["message_thread_id"], "8");
             assert_eq!(fields["caption"], "🖼 new.png");
+            assert_eq!(fields["disable_notification"], "true");
         }
         // Replying to the picture continues its conversation.
         let s = h.db.resolve("codex", Some(102)).unwrap().unwrap();
@@ -2214,6 +2219,127 @@ fn finished_message_layout() {
         "✅ TX（續）\n📁 TX\n\n💻 Codex：\nab"
     );
     assert_eq!(raw.matches('\u{2}').count(), 2);
+}
+#[tokio::test]
+async fn drawings_of_the_latest_turn_follow_the_answer() {
+    let dir = tempdir().unwrap();
+    let (mut h, _) = scripted(dir.path(), |_, _| Ok(()));
+    h.sessions = dir.path().join("sessions");
+    h.inbox = dir.path().join("inbox");
+    h.images = dir.path().join("images");
+    let index = dir.path().join("projects/x");
+    std::fs::create_dir_all(&index).unwrap();
+    std::fs::create_dir(&h.inbox).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let asked =
+        |t: &str| json!({"type":"user","sessionId":id,"cwd":dir.path(),"message":{"content":t}});
+    let drew = |n: &str, title: &str| {
+        json!({"type":"assistant","sessionId":id,"message":{"content":[
+            {"type":"tool_use","id":n,"name":"mcp__visualize__show_widget",
+             "input":{"title":title,"widget_code":format!("<svg>{n}</svg>")}}]}})
+    };
+    let result = json!({"type":"user","sessionId":id,"message":{"content":[{"type":"tool_result","content":"ok"}]}});
+    let lines = [
+        asked("畫圖"),
+        drew("t0", "old"),
+        asked("再畫"),
+        drew("t/1", "flow_chart"),
+        result,
+        drew("t2", "../x"),
+    ]
+    .map(|v| v.to_string());
+    std::fs::write(index.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+
+    let found = agents::claude_drawings(&dir.path().join("projects"), &id);
+    let names: Vec<_> = found.iter().map(|d| (&*d.id, &*d.title)).collect();
+    assert_eq!(names, [("t_1", "flow chart"), ("t2", "   x")]);
+    assert!(found[0].page().contains("<svg>t/1</svg>"));
+
+    let file = dir.path().join("drawn-t1/圖 1：流程.png");
+    assert_eq!(images::caption(&file), "🖼 圖 1：流程");
+
+    // Nothing can draw in a test, so the phone hears about them instead. Only once.
+    for _ in 0..2 {
+        let end = json!({"session_id":id,"cwd":dir.path(),"last_assistant_message":"ok"});
+        std::fs::write(h.inbox.join("claude.a.json"), end.to_string()).unwrap();
+        h.desktop().unwrap();
+    }
+    for _ in 0..2 {
+        let event = h.next_event().await;
+        h.event(event).await.unwrap()
+    }
+    let all: Vec<String> =
+        h.db.0
+            .prepare("SELECT body FROM outbox WHERE body LIKE '🖼%'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+    assert_eq!(all.len(), 2);
+    assert!(all[0].starts_with("🖼 圖 1：flow chart\n"), "{all:?}");
+    // The answer lists them under the same names, the second time none is new.
+    let (row, _, text, _) = h.db.pending(0).unwrap().unwrap();
+    assert!(
+        text.ends_with("ok\n\n🖼 圖 1：flow chart  \n🖼 圖 2：x"),
+        "{text}"
+    );
+    assert!(h.db.pending(row).unwrap().unwrap().2.ends_with("ok"));
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn project_stays_the_same_when_claude_changes_folders() {
+    let dir = tempdir().unwrap();
+    let (mut h, log) = scripted(dir.path(), |_, _| Ok(()));
+    h.sessions = dir.path().join("sessions");
+    h.inbox = dir.path().join("inbox");
+    h.asks = dir.path().join("ask");
+    let (paper, at) = (dir.path().join("paper"), dir.path().join("paper/sub"));
+    let index = dir.path().join("projects/x");
+    for d in [&at, &index, &h.inbox, &h.asks] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(at.join("plot.png"), PNG).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let lines = [&paper, &at].map(|d| json!({"sessionId":id,"cwd":d}).to_string());
+    std::fs::write(index.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+
+    // Stored by an earlier version.
+    let wrong = Session::new("claude", at.clone(), Some(id.clone()), "a".into(), 0);
+    let wrong = h.db.select(&wrong).unwrap();
+    h.relocate().unwrap();
+    assert_eq!(h.db.session(&wrong.id).unwrap().cwd, paper);
+    h.db.remove(&wrong).unwrap();
+
+    // A new one, whose answer names a picture next to where Claude is.
+    let end = json!({"session_id":id,"cwd":at,"last_assistant_message":"`plot.png`"});
+    std::fs::write(h.inbox.join("claude.a.json"), end.to_string()).unwrap();
+    h.desktop().unwrap();
+    assert_eq!(h.db.known("claude").unwrap()[0].cwd, paper);
+    let (row, _, text, _) = h.db.pending(0).unwrap().unwrap();
+    assert!(crate::rich::plain(&text).contains("paper"), "{text}");
+    h.db.0
+        .execute("DELETE FROM outbox WHERE id=?", [row])
+        .unwrap();
+    let (row, _, picture, _) = h.db.pending(0).unwrap().unwrap();
+    assert!(images::path(&picture).is_some_and(|p| p.ends_with("sub/plot.png")));
+    h.db.0
+        .execute("DELETE FROM outbox WHERE id=?", [row])
+        .unwrap();
+
+    // A request names the project, but shows where the command runs.
+    let payload =
+        json!({"session_id":id,"cwd":at,"tool_name":"Bash","tool_input":{"command":"ls"}});
+    let mut child = ask_hook("claude", &h.asks.clone(), &payload);
+    wait_for(&mut h, &log, 1).await;
+    let text = log.lock().unwrap()[0].1["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(text.contains("· paper"), "{text}");
+    assert!(text.contains(&format!("📁 {}", at.display())), "{text}");
 }
 #[tokio::test]
 async fn finished_message_uses_the_name_on_the_computer() {

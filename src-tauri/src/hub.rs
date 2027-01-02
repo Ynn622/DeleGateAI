@@ -548,6 +548,14 @@ impl Hub {
                 // Said again after the next reading, if it did not arrive.
                 let _ = self.warn(ai, &limits).await;
             }
+            Event::Drawn(sid, picture, asked) => {
+                let s = self.db.session(&sid)?;
+                let entry = match picture {
+                    Ok(file) => images::entry(&file),
+                    Err(title) => format!("🖼 {title}\n無法轉成圖片，請在電腦上查看。"),
+                };
+                self.db.attach(&s, &entry, !asked)?
+            }
             Event::Plugin => {
                 let text = "✅ 已設定好 Claude Code。請在電腦上完全結束 Claude 再重新打開，之後從這裡傳的訊息會直接出現在開著的對話。";
                 // Only a notice. Losing it must not end the connection.
@@ -594,7 +602,7 @@ impl Hub {
                     self.db.finish(id, &state, &answer, &j.model)?;
                     if state == "done" {
                         let s = self.db.session(&j.s.id)?;
-                        self.attach(&s, &answer, j.started, true)?;
+                        self.attach(&s, &s.cwd, &answer, j.started, true)?;
                         if let Some(native) = s.native.as_ref().filter(|_| {
                             s.ai == "claude" && self.from_new(&s) && self.claude.installed()
                         }) {
@@ -643,7 +651,7 @@ impl Hub {
                 tokio::select! {
                                 updates=&mut poll=>break updates,
                                 Some(event)=self.events.recv()=>{
-                                let finished=matches!(event,Event::End(..));
+                                let finished=matches!(event,Event::End(..)|Event::Drawn(..));
                                 self.event(event).await?;self.pump()?;
                                 if finished && self.flush().await.is_err(){self.ui.status(UNSENT)}
                                 }

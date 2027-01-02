@@ -1,5 +1,6 @@
 //! Everything a task or a turn on the computer sends to the phone: receipts, progress, answers and pictures.
 use super::*;
+use crate::drawing::{self, Drawing};
 use crate::rich::chunks;
 
 pub(super) fn refused(r: &Result<Vec<i64>>) -> bool {
@@ -75,10 +76,43 @@ impl Hub {
             }
         }
     }
+    /// What the Claude app drew for an answer, each with its place for the picture. The
+    /// titles get the numbers that tell them apart on the phone.
+    fn drawings(&self, s: &Session) -> Vec<(Drawing, PathBuf)> {
+        let Some(native) = s.native.as_deref().filter(|_| s.ai == "claude") else {
+            return vec![];
+        };
+        let root = self.sessions.with_file_name("projects");
+        let mut found = agents::claude_drawings(&root, native);
+        if !found.is_empty() {
+            let _ = std::fs::create_dir_all(&self.images);
+        }
+        let dir = |d: &Drawing| self.images.join(format!("{}{}", images::DRAWN, d.id));
+        // A folder that exists was dealt with after an earlier notice.
+        found.retain(|d| std::fs::create_dir(dir(d)).is_ok());
+        let named = |(n, mut d): (usize, Drawing)| {
+            d.title = format!("圖 {}：{}", n + 1, redact(d.title.trim()));
+            let file = dir(&d).join(format!("{}.png", d.title));
+            (d, file)
+        };
+        found.into_iter().enumerate().map(named).collect()
+    }
+    /// Make the pictures. They follow the text of the answer.
+    fn draw(&self, s: &Session, drawings: Vec<(Drawing, PathBuf)>, asked: bool) {
+        let (bus, sid) = (self.bus.clone(), s.id.clone());
+        tokio::spawn(async move {
+            for (d, file) in drawings {
+                let made = drawing::draw(&d, &file).await;
+                let made = made.map(|_| file).map_err(|_| d.title);
+                let _ = bus.send(Event::Drawn(sid.clone(), made, asked));
+            }
+        });
+    }
     /// Queue the pictures that belong to an answer, right behind its text.
     pub(super) fn attach(
         &mut self,
         s: &Session,
+        at: &Path,
         text: &str,
         since: SystemTime,
         asked: bool,
@@ -89,6 +123,15 @@ impl Hub {
             .filter(|_| s.ai == "codex" && !self.pictures.as_os_str().is_empty())
             .map(|n| self.pictures.join(n));
         let mut files = images::mentioned(text, &s.cwd, made.as_deref());
+        // Names may also be relative to the folder the assistant is at.
+        if at != s.cwd && at.starts_with(&s.cwd) {
+            for file in images::mentioned(text, at, None) {
+                if !files.contains(&file) {
+                    files.push(file)
+                }
+            }
+            files.truncate(images::PER_ANSWER)
+        }
         if !asked {
             files = images::recent(files, since)
         }
@@ -173,6 +216,21 @@ impl Hub {
         }
         mid
     }
+    /// The project of a conversation, unless it is the one already known.
+    pub(super) fn project(&self, s: &Session) -> Option<PathBuf> {
+        let native = s.native.as_deref().filter(|_| s.ai == "claude")?;
+        agents::claude_folder(&self.sessions.with_file_name("projects"), native)
+            .filter(|dir| *dir != s.cwd)
+    }
+    /// Correct conversations that were stored with a folder Claude only passed through.
+    pub(crate) fn relocate(&self) -> Result<()> {
+        for mut s in self.db.known("claude")? {
+            if let Some(dir) = self.project(&s) {
+                self.db.relocate(&mut s, dir)?
+            }
+        }
+        Ok(())
+    }
     /// Take over the name shown on the computer. It may change at any time.
     pub(super) fn name(&self, s: &mut Session) -> Result<()> {
         let title = s.native.as_deref().and_then(|native| {
@@ -213,15 +271,26 @@ impl Hub {
             if own {
                 continue;
             }
+            let at = s.cwd.clone();
             s = self.db.select(&s)?;
+            if let Some(dir) = self.project(&s) {
+                self.db.relocate(&mut s, dir)?
+            }
             self.name(&mut s)?;
             let reply = self.answered(&s);
-            for (n, part) in chunks(&redact(&done.text)).iter().enumerate() {
+            let drawings = self.drawings(&s);
+            let mut text = redact(&done.text);
+            if !drawings.is_empty() {
+                let list: Vec<_> = drawings.iter().map(|(d, _)| &*d.title).collect();
+                text += &format!("\n\n🖼 {}", list.join("  \n🖼 "))
+            }
+            for (n, part) in chunks(&text).iter().enumerate() {
                 let text = s.report("done", n > 0, part, &done.model);
                 self.db.announce(&s, &text, reply.filter(|_| n == 0))?;
             }
             let since = SystemTime::now() - Duration::from_secs(1800);
-            self.attach(&s, &done.text, since, asked)?;
+            self.attach(&s, &at, &done.text, since, asked)?;
+            self.draw(&s, drawings, asked);
             found = true;
         }
         Ok(found)

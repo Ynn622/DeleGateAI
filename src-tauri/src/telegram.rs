@@ -285,7 +285,7 @@ impl Api {
             .and_then(|r| r.ok())
             .ok_or_else(|| Offline.into())
     }
-    /// Send a picture. One that Telegram will not show as a photo goes as a file.
+    /// Send a picture, without a sound since it follows its answer. One that Telegram will not show as a photo goes as a file.
     pub async fn picture(
         &self,
         chat: i64,
@@ -295,11 +295,19 @@ impl Api {
         let data = std::fs::read(file)?;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let name = redact(&name).replace(['"', '\r', '\n', '\\'], "_");
-        let caption = format!("🖼 {name}");
+        let caption = redact(&crate::images::caption(file));
         let photo = data.len() <= 10_000_000 && !name.to_lowercase().ends_with(".gif");
         if photo {
             match self
-                .upload("sendPhoto", "photo", chat, thread, (&name, &caption), &data)
+                .upload(
+                    "sendPhoto",
+                    "photo",
+                    chat,
+                    thread,
+                    (&name, &caption),
+                    &data,
+                    true,
+                )
                 .await
             {
                 Err(e) if rejected(&e) => {}
@@ -313,6 +321,7 @@ impl Api {
             thread,
             (&name, &caption),
             &data,
+            true,
         )
         .await
     }
@@ -325,10 +334,12 @@ impl Api {
             Some(b.topic(ai)),
             ("request.txt", caption),
             redact(text).as_bytes(),
+            false,
         )
         .await?;
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
     async fn upload(
         &self,
         method: &str,
@@ -337,6 +348,7 @@ impl Api {
         thread: Option<i64>,
         (name, caption): (&str, &str),
         data: &[u8],
+        silent: bool,
     ) -> Result<Vec<i64>> {
         let mut fields = vec![
             ("chat_id", chat.to_string()),
@@ -345,7 +357,7 @@ impl Api {
         if let Some(thread) = thread {
             fields.push(("message_thread_id", thread.to_string()))
         }
-        if self.quiet().is_some() {
+        if silent || self.quiet().is_some() {
             fields.push(("disable_notification", "true".into()))
         }
         #[cfg(test)]

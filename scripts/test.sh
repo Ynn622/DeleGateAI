@@ -8,4 +8,5 @@ fi
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin telegram-ai-hub
 if [[ "${1:-}" == "--ui" ]]; then
   cargo run --release --locked --manifest-path src-tauri/Cargo.toml --example wizard
+  cargo run --release --locked --manifest-path src-tauri/Cargo.toml --example drawing
 fi

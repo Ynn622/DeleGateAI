@@ -1,5 +1,6 @@
 use crate::{
     ask::{Act, Answer, Request, LIMIT},
+    drawing::Drawing,
     images,
     store::Session,
     telegram::redact,
@@ -40,6 +41,9 @@ pub enum Event {
     Usage(i64, u64, u64),
     Limits(&'static str, Vec<Limit>),
     Health(Vec<String>),
+    /// A drawing of this conversation became a picture, or only its title is left. Last,
+    /// whether the phone asked for it.
+    Drawn(String, Result<PathBuf, String>, bool),
     /// The plugin for open Claude conversations was installed or updated.
     Plugin,
     End(i64, String, String),
@@ -275,6 +279,12 @@ fn transcript(root: &Path, id: &str) -> Option<PathBuf> {
         .map(|d| d.path().join(format!("{id}.jsonl")))
         .find(|p| p.is_file())
 }
+/// The folder a conversation was started in. Claude reports the one it is at right now,
+/// which changes with every `cd`.
+pub fn claude_folder(root: &Path, id: &str) -> Option<PathBuf> {
+    let (dir, _) = transcript_start(&transcript(root, id)?, id)?;
+    dir.is_dir().then_some(dir)
+}
 /// The name the Claude app shows. It is repeated near the end of the transcript.
 pub fn claude_title(root: &Path, id: &str) -> Option<String> {
     let path = transcript(root, id)?;
@@ -336,6 +346,55 @@ pub fn claude_asked(root: &Path, id: &str) -> Option<String> {
         .filter_map(|l| serde_json::from_slice::<Value>(l).ok())
         .filter(|v| v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true)
         .find_map(|v| user_text(&v))
+}
+/// What the Claude app drew during the latest turn of a conversation, oldest first.
+pub fn claude_drawings(root: &Path, id: &str) -> Vec<Drawing> {
+    let Some(data) = transcript(root, id).and_then(|p| std::fs::read(p).ok()) else {
+        return vec![];
+    };
+    let has = |line: &[u8], text: &[u8]| line.windows(text.len()).any(|w| w == text);
+    let mut out = vec![];
+    for line in data.split(|b| *b == b'\n').rev() {
+        let (user, drew) = (
+            has(line, b"\"type\":\"user\""),
+            has(line, b"__show_widget\""),
+        );
+        if !user && !drew {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if v["isSidechain"] == true || v["isMeta"] == true {
+            continue;
+        }
+        if v["type"] == "user" && user_text(&v).is_some() {
+            break;
+        }
+        let parts = v["message"]["content"].as_array().into_iter().flatten();
+        for part in parts.rev() {
+            let name = part["name"].as_str().unwrap_or_default();
+            if v["type"] != "assistant" || !name.ends_with("__show_widget") {
+                continue;
+            }
+            let (id, input) = (part["id"].as_str(), &part["input"]);
+            if let (Some(id), Some(code)) = (id, input["widget_code"].as_str()) {
+                // Both become part of a file name.
+                let plain = |t: &str, other: char| -> String {
+                    let keep = |c: char| if c.is_alphanumeric() { c } else { other };
+                    t.chars().take(60).map(keep).collect()
+                };
+                out.push(Drawing {
+                    id: plain(id, '_'),
+                    title: plain(input["title"].as_str().unwrap_or("圖"), ' '),
+                    code: code.into(),
+                })
+            }
+        }
+    }
+    out.truncate(images::PER_ANSWER);
+    out.reverse();
+    out
 }
 /// A forked transcript starts with megabytes copied from its parent under the
 /// parent's session ID, so its own entries may only be found near the end.

@@ -420,7 +420,7 @@ impl Hub {
     /// Requests from programs on the computer.
     pub(super) async fn take_asks(&mut self) {
         for p in ask::collect(&self.asks) {
-            let (s, mut reply) = (p.session, p.reply);
+            let (mut s, mut reply) = (p.session, p.reply);
             let native = s.native.clone().unwrap_or_default();
             let remote = self.remote.contains(&native);
             // Codex asks on screen only after this decision. Someone sitting at the
@@ -436,7 +436,10 @@ impl Hub {
             } else {
                 LIMIT
             };
-            let from = (s.ai.clone(), s.asker(), s.cwd);
+            // Named after the project, but judged by the folder it really runs in.
+            let at = s.cwd.clone();
+            s.cwd = self.project(&s).unwrap_or(s.cwd);
+            let from = (s.ai.clone(), s.asker(), at);
             let source = Source::Desktop(native);
             let mut q = Question::new(source, from, p.request, reply, limit);
             q.record = p.record;

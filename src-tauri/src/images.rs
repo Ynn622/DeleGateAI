@@ -12,7 +12,9 @@ use std::{
 
 /// Claude refuses pictures over 5 MB, counted after encoding.
 pub const LARGEST: u64 = 3_500_000;
-const PER_ANSWER: usize = 10;
+pub const PER_ANSWER: usize = 10;
+/// Starts the name of a folder with a drawing made into a picture.
+pub const DRAWN: &str = "drawn-";
 const KEEP: Duration = Duration::from_secs(7 * 86400);
 /// Starts an outbox entry that holds the path of a picture instead of text.
 const MARK: &str = "\u{1}image\n";
@@ -22,6 +24,19 @@ pub fn entry(path: &Path) -> String {
 }
 pub fn path(entry: &str) -> Option<PathBuf> {
     entry.strip_prefix(MARK).map(PathBuf::from)
+}
+/// The line below a picture. A drawing is named like in the text of its answer.
+pub fn caption(file: &Path) -> String {
+    let drawn = file
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|d| d.to_string_lossy().starts_with(DRAWN));
+    let name = if drawn {
+        file.file_stem()
+    } else {
+        file.file_name()
+    };
+    format!("🖼 {}", name.unwrap_or_default().to_string_lossy())
 }
 /// Judged by content, since names can be wrong.
 fn kind(data: &[u8]) -> Option<&'static str> {
@@ -84,7 +99,9 @@ pub fn clean(root: &Path) {
             .metadata()
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP));
-        let ours = dir.file_name().to_string_lossy().parse::<i64>().is_ok();
+        let name = dir.file_name();
+        let name = name.to_string_lossy();
+        let ours = name.parse::<i64>().is_ok() || name.starts_with(DRAWN);
         if old && ours {
             let _ = fs::remove_dir_all(dir.path());
         }

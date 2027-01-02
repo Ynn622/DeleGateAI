@@ -5,6 +5,11 @@ mod ask;
 mod danger;
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg_attr(
+    not(all(feature = "desktop", target_os = "macos", not(test))),
+    allow(dead_code)
+)]
+mod drawing;
 mod hub;
 mod images;
 mod live;

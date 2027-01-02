@@ -386,6 +386,7 @@ async fn serve(ui: Ui, token: String, replace: bool, selected: Option<Agents>) -
     }
     hub.asks = notify::asks(&hub.inbox);
     hub.sessions = notify::claude_sessions();
+    let _ = hub.relocate();
     hub.homes = (claude_home(), notify::codex_pictures().with_file_name(""));
     let send = home().join("send");
     if crate::live::prepare(&send).is_ok() {

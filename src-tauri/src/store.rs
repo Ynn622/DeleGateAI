@@ -292,6 +292,22 @@ impl Store {
     pub fn resolve(&self, ai: &str, reply: Option<i64>) -> Result<Option<Session>> {
         Ok(self.0.query_row("SELECT s.* FROM messages m JOIN sessions s ON s.id=m.sid AND s.ai=m.ai WHERE m.ai=?1 AND ((?2 IS NULL AND conversational=1) OR mid=?2) ORDER BY mid DESC LIMIT 1",params![ai,reply],Session::row).optional()?)
     }
+    /// Conversations of an assistant that also exist on the computer.
+    pub fn known(&self, ai: &str) -> Result<Vec<Session>> {
+        let mut q = self
+            .0
+            .prepare("SELECT * FROM sessions WHERE ai=? AND native IS NOT NULL")?;
+        let rows = q.query_map([ai], Session::row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn relocate(&self, s: &mut Session, cwd: PathBuf) -> Result<()> {
+        self.0.execute(
+            "UPDATE sessions SET cwd=? WHERE id=?",
+            params![cwd.to_string_lossy(), s.id],
+        )?;
+        s.cwd = cwd;
+        Ok(())
+    }
     pub fn rename(&self, s: &mut Session, title: String) -> Result<()> {
         self.0
             .execute("UPDATE sessions SET title=? WHERE id=?", [&title, &s.id])?;
